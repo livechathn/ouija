@@ -210,7 +210,7 @@ class BusTests(Base):
 
     def test_no_session(self):
         os.environ["OUIJA_ME"] = "agent-a"
-        self.assertIn("No tmux session", bus.tool_who({}))
+        self.assertIn("No tmux server is running", bus.tool_who({}))
 
     def test_mcp_stdio_roundtrip(self):
         self.start_room()
@@ -222,7 +222,7 @@ class BusTests(Base):
         p = subprocess.run([sys.executable, str(ROOT / "bin" / "ouija"), "mcp"], input="\n".join(map(json.dumps, reqs)) + "\n",
                            capture_output=True, text=True, env=env, timeout=30)
         out = {r["id"]: r for r in map(json.loads, p.stdout.splitlines())}
-        self.assertEqual({t["name"] for t in out[2]["result"]["tools"]}, {"who", "say", "inbox"})
+        self.assertEqual({t["name"] for t in out[2]["result"]["tools"]}, {"who", "say", "inbox", "check"})
         self.assertIn("Delivered to agent-b", out[3]["result"]["content"][0]["text"])
         self.assertTrue(out[4]["result"]["isError"])
 
@@ -461,6 +461,97 @@ class SnapshotTests(Base):
             config.validate({"agents": [{"id": "x", "resume": 5}]})
         with self.assertRaises(config.ConfigError):
             config.validate({"agents": [{"id": "x"}], "last_lines": 99999})
+
+
+FAKE_TMUX_DENIED = "#!/bin/sh\necho 'error connecting to /private/tmp/x/default (Operation not permitted)' >&2\nexit 1\n"
+
+
+@unittest.skipUnless(HAVE_TMUX, "tmux not installed")
+class DiagnosticsTests(Base):
+    def test_b_no_session_lists_others(self):
+        tmuxio.run("new-session", "-d", "-s", "other", "cat")
+        os.environ["OUIJA_ME"] = "agent-a"
+        out = bus.tool_who({})
+        self.assertIn("no session named 'room'", out)
+        self.assertIn("other", out)
+        with self.assertRaisesRegex(bus.OuijaError, "no session named"):
+            bus.tool_say({"to": "agent-b", "text": "hi"})
+
+    def test_a_no_server(self):
+        os.environ["OUIJA_ME"] = "agent-a"
+        self.assertEqual(diag_kind(), "no_server")
+        with self.assertRaisesRegex(bus.OuijaError, "No tmux server is running"):
+            bus.tool_say({"to": "agent-b", "text": "hi"})
+
+    def test_c_socket_denied(self):
+        fake = Path(self.tmp, "fakebin")
+        fake.mkdir()
+        (fake / "tmux").write_text(FAKE_TMUX_DENIED)
+        (fake / "tmux").chmod(0o755)
+        os.environ["PATH"] = str(fake) + os.pathsep + os.environ["PATH"]
+        os.environ["OUIJA_ME"] = "agent-a"
+        self.assertEqual(diag_kind(), "denied")
+        out = bus.tool_who({})
+        self.assertIn("sandbox", out)
+        self.assertIn("client-specific", out)
+        self.assertIn("has not been verified", out)
+        self.assertIn("not recommended", out)
+        self.assertNotIn("No tmux server", out)
+        with self.assertRaisesRegex(bus.OuijaError, "Operation not permitted"):
+            bus.tool_say({"to": "agent-b", "text": "hi"})
+        self.assertIn("tmux socket", subprocess.run([sys.executable, str(ROOT / "bin" / "ouija"), "doctor"],
+                                                    capture_output=True, text=True, env=os.environ.copy()).stdout)
+
+    def test_d_identity_unknown(self):
+        self.start_room()
+        out = bus.tool_who({})
+        self.assertIn("I am unknown", out)
+        self.assertIn("cannot tell who I am", out)
+        with self.assertRaisesRegex(bus.OuijaError, "cannot tell who I am"):
+            bus.tool_say({"to": "agent-b", "text": "hi"})
+        self.assertEqual(bus.history(), [])
+
+    def test_check_report_and_tool(self):
+        self.start_room()
+        os.environ["TMUX_PANE"] = self.pane("agent-a")
+        text, ok = bus.check_report(config.load())
+        self.assertTrue(ok, text)
+        self.assertIn("Identity: agent-a (from tmux window 'agent-a')", text)
+        self.assertIn("agent-b: alive", text)
+        self.assertIn("Room: room", bus.tool_check({}))
+
+    def test_check_cli_and_send_test(self):
+        def cli(*a):
+            return subprocess.run([sys.executable, str(ROOT / "bin" / "ouija"), *a], capture_output=True, text=True,
+                                  env=os.environ.copy(), timeout=60)
+        r = cli("check")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("No tmux server is running", r.stdout)
+        self.start_room()
+        r = cli("check", "--send-test", "agent-b")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("Delivered to agent-b", r.stdout)
+        self.assertIn("[from human | hop 1] ouija check: test message", tmuxio.pane_text(self.pane("agent-b"))[1])
+        self.assertEqual(cli("check", "--send-test", "nobody").returncode, 1)
+        # plain `check` never sends anything
+        n = len(bus.history())
+        cli("check")
+        self.assertEqual(len(bus.history()), n)
+
+    def test_placeholder_warning_and_example(self):
+        ex = json.loads((ROOT / "examples" / "agents.json").read_text())
+        self.assertEqual(sum("PLACEHOLDER" in a["command"] for a in ex["agents"]), 3)
+        Path(os.environ["OUIJA_CONFIG"]).write_text((ROOT / "examples" / "agents.json").read_text())
+        r = subprocess.run([sys.executable, str(ROOT / "bin" / "ouija"), "up", "--no-attach"], capture_output=True,
+                           text=True, env=os.environ.copy(), timeout=60)
+        self.assertIn("agent 'agent-a' still has a placeholder", r.stdout)
+        self.assertIn("ouija connect", r.stdout)
+        self.assertTrue(config.placeholder_agents(config.load()))
+
+
+def diag_kind():
+    from ouija import diag
+    return diag.tmux_status("room").kind
 
 
 if __name__ == "__main__":

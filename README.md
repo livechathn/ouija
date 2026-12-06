@@ -6,8 +6,8 @@ A tmux room where several CLI AI agents and one human live in separate windows a
 through a small MCP server. Standard library only (Python >= 3.9), tmux on PATH, macOS or Linux.
 
 - `ouija up` builds a tmux session from a config file: one window per agent, plus a chat room for you.
-- Agents get three MCP tools: `who` (who is in the room), `say` (message another agent or the human),
-  `inbox` (recent messages).
+- Agents get four MCP tools: `who` (who is in the room), `say` (message another agent or the human),
+  `inbox` (recent messages), `check` (read-only self-test).
 - `say` types the message into the target agent's window as `[from <me> | hop N] text` using one atomic
   tmux paste, then checks that the text really showed up in the target pane.
 - You talk to agents from the chat room with `@mentions`.
@@ -18,8 +18,9 @@ through a small MCP server. Standard library only (Python >= 3.9), tmux on PATH,
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/livechathn/ouija/main/install.sh | sh        # or: sh install.sh --from ./ouija
-$EDITOR ~/.config/ouija/agents.json         # set each agent's launch command (once)
-ouija                                       # that's it
+ouija connect                               # register ouija in your agent CLI and set its launch command
+ouija                                       # start (or resume) the room
+ouija check                                 # self-test: room, identity, windows alive
 ```
 
 Type `ouija` in any blank terminal. If the room is running it attaches; if the tmux server is gone (reboot, crash,
@@ -30,8 +31,45 @@ snippets), `ouija doctor --smoke` (build, deliver one message, save, kill, resto
 In the room window (default `room`) type `@agent-a hello` or `@all status?`. Switch windows with
 `Ctrl-b <number>`.
 
-Subcommands: `up [--no-attach]` (what bare `ouija` does), `chat`, `mcp`, `doctor [--smoke]`, `save`,
+Subcommands: `up [--no-attach]` (what bare `ouija` does), `connect`, `check`, `chat`, `mcp`, `doctor [--smoke]`, `save`,
 `last <window> [-n N]`, `down [--forget]`. Global option: `--config PATH`.
+
+## Connect an agent CLI
+
+`ouija connect` finds agent CLIs on your PATH (claude, codex, opencode, gemini), finds the absolute path of the
+installed `ouija`, registers it as an MCP server named `ouija` using that CLI's own `mcp add` command, and puts the
+CLI in an agent's `command` in `agents.json` (replacing the placeholder; a `.bak` is kept and the write is atomic;
+other agents are not touched). It is idempotent: if `ouija` is already registered you choose replace or keep
+(`--yes` replaces). A command you wrote yourself is never overwritten without asking. Flags: `--client NAME`,
+`--agent ID` (which window runs it), `--as ID` (pin `OUIJA_ME`), `--yes`, `--dry-run`.
+
+Identity: by default **nothing is pinned**. ouija learns who an agent is from the tmux window its client runs in,
+so one registration serves every window. `--as ID` sets `OUIJA_ME` for that registration instead: use it only if the
+client runs in a single window or outside the room, because every window that client runs in would speak as that agent.
+
+After registering: **a client that is already running must be restarted (or told to reload its MCP servers) before it
+sees ouija, and a new session does not inherit the old conversation**; use the CLI's own resume option if you want
+it (the `resume` field in the config).
+
+Commands run, as read from each CLI's `--help` (the test suite uses fake CLIs, not the real ones):
+
+```sh
+claude mcp add -s user ouija [-e OUIJA_ME=ID] -- /abs/path/ouija mcp
+codex mcp add ouija [--env OUIJA_ME=ID] -- /abs/path/ouija mcp
+opencode mcp add --global [--env OUIJA_ME=ID] ouija -- /abs/path/ouija mcp
+gemini mcp add -s user ouija /abs/path/ouija mcp        # with --as, a settings.json snippet is printed instead
+```
+
+`ouija check` reports the room, who you are and where that comes from, and whether each window is alive; the MCP
+tool `check` gives agents the same, read-only. `ouija check --send-test AGENT` additionally sends one test message
+(only because you asked) and reports whether it appeared in that agent's pane. Failures say why: no tmux server,
+no session with that name, tmux socket refused (typically a sandboxed client), or identity unknown.
+
+If the socket is refused, the client's sandbox is blocking tmux. Whether an MCP server registered in a client runs
+outside that sandbox depends on the client; that is client-specific and not verified here. Look for a setting that
+allows the tmux socket directory rather than turning the sandbox off.
+
+The example config's commands contain the word `PLACEHOLDER`; `ouija` warns at start-up while any remain.
 
 ## Resuming after a reboot
 

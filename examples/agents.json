@@ -8,21 +8,21 @@
       "window": "agent-a",
       "aliases": ["a"],
       "cwd": "~",
-      "command": "echo 'Replace this command with your agent CLI (for example: claude)'"
+      "command": "echo 'PLACEHOLDER: no agent CLI set for this window. Run: ouija connect'"
     },
     {
       "id": "agent-b",
       "window": "agent-b",
       "aliases": ["b"],
       "cwd": "~",
-      "command": "echo 'Replace this command with your agent CLI (for example: opencode)'"
+      "command": "echo 'PLACEHOLDER: no agent CLI set for this window. Run: ouija connect'"
     },
     {
       "id": "agent-c",
       "window": "agent-c",
       "aliases": ["c"],
       "cwd": "~",
-      "command": "echo 'Replace this command with your agent CLI (for example: codex)'",
+      "command": "echo 'PLACEHOLDER: no agent CLI set for this window. Run: ouija connect'",
       "extra_enter": false
     },
     {

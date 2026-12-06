@@ -142,3 +142,14 @@ def load(path: Optional[Path] = None) -> Config:
     if os.environ.get("OUIJA_SESSION", "").strip():
         cfg.session = os.environ["OUIJA_SESSION"].strip()
     return cfg
+
+
+PLACEHOLDER = "PLACEHOLDER"
+
+
+def is_placeholder(command: str) -> bool:
+    return PLACEHOLDER in command
+
+
+def placeholder_agents(cfg: Config) -> List[Agent]:
+    return [a for a in cfg.agents if is_placeholder(a.command)]

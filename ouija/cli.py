@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 from . import __version__, session, tmuxio
-from .config import Config, ConfigError, config_path, load, state_dir
+from .config import Config, ConfigError, config_path, load, placeholder_agents, state_dir
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -21,6 +21,9 @@ def cmd_up(args) -> int:
     if not tmuxio.have_tmux():
         print("ouija: tmux not found on PATH. " + install_hint(False, True), file=sys.stderr)
         return 1
+    for a in placeholder_agents(cfg):
+        print(f"warning: agent '{a.id}' still has a placeholder launch command; "
+              f"run `ouija connect` or edit {cfg.path}", flush=True)
     state = session.ensure(cfg)
     if state == "existing":
         print(f"session '{cfg.session}' is running")
@@ -62,6 +65,30 @@ def cmd_last(args) -> int:
         print(f"ouija: {e}", file=sys.stderr)
         return 1
     return 0
+
+
+def cmd_connect(args) -> int:
+    from . import connect
+    return connect.run(args)
+
+
+def cmd_check(args) -> int:
+    from . import bus
+    cfg = load()
+    if args.send_test and not os.environ.get("OUIJA_ME") and not os.environ.get("TMUX_PANE"):
+        os.environ["OUIJA_ME"] = cfg.human          # run by the human from a plain terminal
+    text, ok = bus.check_report(cfg)
+    print(text)
+    if args.send_test:
+        print(f"\nsending a test message to '{args.send_test}' (you asked for this):")
+        try:
+            res = bus.tool_say({"to": args.send_test, "text": "ouija check: test message, you can ignore it."})
+        except bus.OuijaError as e:
+            print(f"FAILED: {e}")
+            return 1
+        print(res)
+        ok = ok and res.startswith("Delivered")
+    return 0 if ok else 1
 
 
 def cmd_chat(args) -> int:
@@ -179,7 +206,20 @@ def cmd_doctor(args) -> int:
     except OSError as e:
         line(False, "state dir", str(e))
     if cfg and t:
-        print(f"[info] session '{cfg.session}': " + ("running" if tmuxio.has_session(cfg.session) else "not running (ouija up)"))
+        from . import diag
+        st = diag.tmux_status(cfg.session)
+        if st.ok:
+            print(f"[info] session '{cfg.session}': running")
+        elif st.kind == "denied":
+            line(False, "tmux socket", diag.explain(st, cfg.session))
+        else:
+            print(f"[info] session '{cfg.session}': not running. " + diag.explain(st, cfg.session))
+        for a in placeholder_agents(cfg):
+            print(f"[warn] agent '{a.id}' still has a placeholder launch command (run `ouija connect`)")
+    from . import connect
+    found = connect.detect()
+    print("[info] agent CLIs on PATH: " + (", ".join(found) if found else "none found")
+          + ("  -> `ouija connect` registers ouija in one of them" if found else ""))
     exe = shutil.which("ouija") or str(ROOT / "bin" / "ouija")
     print(f"""
 MCP server command: {exe} mcp   (identity comes from OUIJA_ME or the tmux window)
@@ -292,7 +332,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="ouija", description="A tmux room where CLI AI agents and a human message each other.")
     ap.add_argument("--version", action="version", version=f"ouija {__version__}")
     ap.add_argument("--config", help="path to agents.json (same as OUIJA_CONFIG)")
-    sub = ap.add_subparsers(dest="cmd", metavar="{up,chat,mcp,doctor,down,save,last,update}")
+    sub = ap.add_subparsers(dest="cmd", metavar="{up,connect,check,chat,mcp,doctor,down,save,last,update}")
     up = sub.add_parser("up", help="create (or attach to) the tmux session from the config")
     up.add_argument("--no-attach", action="store_true", help="create the session but do not attach")
     up.set_defaults(fn=cmd_up)
@@ -309,6 +349,16 @@ def main(argv=None) -> int:
     la.add_argument("window")
     la.add_argument("-n", type=int, default=0, help="only the last N lines")
     la.set_defaults(fn=cmd_last)
+    cn = sub.add_parser("connect", help="register ouija as an MCP server in an agent CLI and set its launch command")
+    cn.add_argument("--client", choices=["claude", "codex", "opencode", "gemini"])
+    cn.add_argument("--as", dest="as_", metavar="AGENT_ID", help="pin OUIJA_ME for this registration (default: identity comes from the tmux window)")
+    cn.add_argument("--agent", metavar="AGENT_ID", help="which agent window runs this client (default: same as --as, else asked)")
+    cn.add_argument("--yes", "-y", action="store_true", help="accept defaults (replaces an existing ouija registration)")
+    cn.add_argument("--dry-run", action="store_true", help="print what would run, change nothing")
+    cn.set_defaults(fn=cmd_connect)
+    ck = sub.add_parser("check", help="self-test: room, identity, are the windows alive")
+    ck.add_argument("--send-test", metavar="AGENT", help="also send one test message to AGENT and report whether it arrived")
+    ck.set_defaults(fn=cmd_check)
     upd = sub.add_parser("update", help="update this install from the public repo")
     upd.add_argument("--check", action="store_true", help="only say whether an update is available")
     upd.add_argument("--sha256", help="refuse the download unless it has this SHA-256")

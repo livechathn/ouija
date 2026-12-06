@@ -17,7 +17,7 @@ import sys
 import time
 from typing import List, Optional
 
-from . import __version__, tmuxio
+from . import __version__, diag, tmuxio
 from .config import Config, ConfigError, load, state_dir
 
 PROTOCOL_VERSION = "2024-11-05"
@@ -31,21 +31,25 @@ class OuijaError(Exception):
 
 # ---------------------------------------------------------------- identity & text
 def whoami(cfg: Config) -> str:
-    """OUIJA_ME, else the tmux window of this pane (if it belongs to our session), else 'unknown'."""
+    return whoami_info(cfg)[0]
+
+
+def whoami_info(cfg: Config) -> tuple:
+    """(identity, source): OUIJA_ME, else the tmux window of this pane (if it belongs to our session), else 'unknown'."""
     me = os.environ.get("OUIJA_ME", "").strip().lower()
     if me:
-        return me
+        return me, "OUIJA_ME"
     pane = os.environ.get("TMUX_PANE", "").strip()
     if pane:
         rc, out = tmuxio.run("display-message", "-p", "-t", pane, "#{session_name}\t#{window_name}")
         ses, _, win = out.partition("\t")
         if rc == 0 and ses == cfg.session:
             if win == cfg.human_window:
-                return cfg.human
+                return cfg.human, f"tmux window '{win}'"
             agent = cfg.agent_by_window(win)
             if agent:
-                return agent.id
-    return "unknown"
+                return agent.id, f"tmux window '{win}'"
+    return "unknown", "none"
 
 
 def sanitize(text: object) -> str:
@@ -124,7 +128,7 @@ def deliver(cfg: Config, sender: str, target_id: str, text: str) -> str:
     agent = cfg.resolve(target_id)[1]
     wins = tmuxio.list_windows(cfg.session)
     if wins is None:
-        return f"Could not deliver: no tmux session '{cfg.session}' (run `ouija up`)."
+        raise OuijaError("Could not deliver. " + diag.explain(diag.tmux_status(cfg.session), cfg.session))
     w = wins.get(agent.window)
     if w is None:
         return f"Could not deliver: no window '{agent.window}' in session '{cfg.session}'."
@@ -157,8 +161,8 @@ def tool_who(args: dict) -> str:
     me = whoami(cfg)
     wins = tmuxio.list_windows(cfg.session)
     if wins is None:
-        return (f"No tmux session '{cfg.session}' (or tmux not responding). "
-                f"You can only leave messages for {cfg.human} (to=\"{cfg.human}\"). I am: {me}.")
+        return (diag.explain(diag.tmux_status(cfg.session), cfg.session)
+                + f" You can only leave messages for {cfg.human} (to=\"{cfg.human}\"). I am: {me}.")
     rows = [f"- {cfg.human} (human): messages appear in the '{cfg.human_window}' window"
             + (" (you)" if me == cfg.human else "")]
     for a in cfg.agents:
@@ -166,7 +170,36 @@ def tool_who(args: dict) -> str:
         state = "missing window" if w is None else ("dead" if w["dead"] else "alive")
         extra = f" · {w['cmd']}" if w and w["cmd"] else ""
         rows.append(f"- {a.id}{' (you)' if a.id == me else ''}: {state}{extra}")
-    return f"In room '{cfg.session}' (I am {me}):\n" + "\n".join(rows)
+    note = ("\n" + diag.identity_problem(cfg.session)) if me == "unknown" else ""
+    return f"In room '{cfg.session}' (I am {me}):\n" + "\n".join(rows) + note
+
+
+def check_report(cfg: Config) -> tuple:
+    """(text, ok): room, my identity and where it comes from, and whether each window is alive."""
+    from .config import placeholder_agents
+    me, how = whoami_info(cfg)
+    st = diag.tmux_status(cfg.session)
+    lines = [f"Room: {cfg.session}", f"Identity: {me} (from {how})"]
+    ok = True
+    if st.ok:
+        lines.append("tmux: reachable, session found")
+        wins = tmuxio.list_windows(cfg.session) or {}
+        for a in cfg.agents:
+            w = wins.get(a.window)
+            lines.append(f"  {a.id}: " + ("missing window" if w is None else "dead" if w["dead"] else "alive"))
+    else:
+        ok = False
+        lines.append("tmux: " + diag.explain(st, cfg.session))
+    if me == "unknown":
+        ok = False
+        lines.append("identity: " + diag.identity_problem(cfg.session))
+    for a in placeholder_agents(cfg):
+        lines.append(f"warning: agent '{a.id}' still has a placeholder command (run `ouija connect`)")
+    return "\n".join(lines), ok
+
+
+def tool_check(args: dict) -> str:
+    return check_report(load())[0]
 
 
 def tool_say(args: dict) -> str:
@@ -180,6 +213,8 @@ def tool_say(args: dict) -> str:
         known = ", ".join([a.id for a in cfg.agents] + [cfg.human])
         raise OuijaError(f"unknown target '{to}'; valid targets: {known}")
     sender = whoami(cfg)
+    if sender == "unknown":
+        raise OuijaError(diag.identity_problem(cfg.session))
     kind, agent = hit
     target = cfg.human if kind == "human" else agent.id
     if target == sender:
@@ -206,6 +241,10 @@ TOOLS = [
     {"name": "who",
      "description": "Who is in the room: the human and every configured agent window, alive or dead. Changes nothing.",
      "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "check",
+     "description": "Self-test, read-only: the room, my identity (and where it comes from), whether tmux is reachable and "
+                    "each window is alive, with the reason if not. Sends nothing.",
+     "inputSchema": {"type": "object", "properties": {}}},
     {"name": "say",
      "description": ("Send a message to another agent: it is typed into that agent's tmux window as "
                      "'[from <me> | hop N] text'. Use the human's name to leave a message in the human's chat room "
@@ -218,7 +257,7 @@ TOOLS = [
      "description": "The last n messages (default 20) sent to me or by me.",
      "inputSchema": {"type": "object", "properties": {"n": {"type": "integer"}}}},
 ]
-HANDLERS = {"who": tool_who, "say": tool_say, "inbox": tool_inbox}
+HANDLERS = {"check": tool_check, "who": tool_who, "say": tool_say, "inbox": tool_inbox}
 
 
 # ---------------------------------------------------------------- MCP stdio loop

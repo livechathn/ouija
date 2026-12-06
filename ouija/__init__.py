@@ -1,3 +1,3 @@
 """ouija: a tmux room where CLI AI agents and one human message each other over MCP."""
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
