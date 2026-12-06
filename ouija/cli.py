@@ -234,14 +234,17 @@ def cmd_update(args) -> int:
     import subprocess
     import tempfile
     import urllib.request
-    if not (ROOT / ".source").is_file():
-        print(f"ouija: {ROOT} was not installed by install.sh (a git checkout?). Use `git pull` there instead.", file=sys.stderr)
-        return 1
     dest = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "ouija"
-    if dest.resolve() != ROOT.resolve():
-        print(f"ouija: running from {ROOT} but the installer would update {dest}; set XDG_DATA_HOME to match.", file=sys.stderr)
+    if not dest.exists() or dest.resolve() != ROOT.resolve():
+        if not (ROOT / ".source").is_file():
+            print(f"ouija: {ROOT} was not installed by install.sh (a git checkout?). Use `git pull` there instead.",
+                  file=sys.stderr)
+        else:
+            print(f"ouija: running from {ROOT} but the installer would update {dest}; set XDG_DATA_HOME to match.",
+                  file=sys.stderr)
         return 1
-    src = _read_source(ROOT)
+    # Installs made by the first release have no .source record: treat them as installed from the default URL.
+    src = _read_source(ROOT) if (ROOT / ".source").is_file() else {}
     recorded = src.get("source", "")
     url = os.environ.get("OUIJA_URL") or (recorded if re.match(r"^(https|file)://", recorded) else DEFAULT_URL)
     with tempfile.TemporaryDirectory(prefix="ouija-update-") as tmp:

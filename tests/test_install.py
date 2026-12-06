@@ -154,6 +154,11 @@ class InstallTests(unittest.TestCase):
         r = self.ouija("update")
         self.assertNotEqual(r.returncode, 0)
         self.assertFalse(Path(self.home, "escape.txt").exists())
+        # an install from the first release (no .source) can still update
+        (self.dest / ".source").unlink()
+        r = self.ouija("update", "--check", url=self.tarball("9.9.9").as_uri())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("-> 9.9.9", r.stdout)
         # a checkout (no .source) is told to use git
         r = subprocess.run([sys.executable, str(ROOT / "bin/ouija"), "update"], capture_output=True, text=True,
                            env=dict(self.env), timeout=30)
