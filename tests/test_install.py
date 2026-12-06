@@ -1,6 +1,7 @@
 """Tests install.sh inside a temporary HOME. Nothing outside the temp directory is touched."""
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -83,7 +84,7 @@ class InstallTests(unittest.TestCase):
         # PATH with only the basics, no tmux: installer must warn but still install
         bindir = Path(self.home, "fakebin")
         bindir.mkdir()
-        for tool in ("sh", "mktemp", "rm", "mkdir", "cp", "chmod", "ln", "dirname", "readlink", "uname", "cat", "cut", "tar"):
+        for tool in ("sh", "mktemp", "rm", "mkdir", "cp", "chmod", "ln", "dirname", "readlink", "uname", "cat", "cut", "tar", "mv", "printf"):
             p = shutil.which(tool)
             if p:
                 os.symlink(p, bindir / tool)
@@ -92,6 +93,72 @@ class InstallTests(unittest.TestCase):
         self.assertIn("missing: tmux", r.stderr.replace("missing:", "missing: ").replace("  ", " "))
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("detected", r.stderr)
+
+    def tarball(self, version: str) -> Path:
+        """A release-like tarball of this tree (with install.sh) whose __version__ is `version`."""
+        stage = Path(self.home, "stage-" + version, "ouija-main")
+        shutil.copytree(ROOT, stage, ignore=shutil.ignore_patterns("__pycache__", ".git", "tests"))
+        init = stage / "ouija/__init__.py"
+        init.write_text(re.sub(r'__version__ = "[^"]+"', f'__version__ = "{version}"', init.read_text()))
+        tgz = Path(self.home, f"ouija-{version}.tar.gz")
+        with tarfile.open(tgz, "w:gz") as t:
+            t.add(stage, arcname="ouija-main")
+        return tgz
+
+    def ouija(self, *args, url=None):
+        env = dict(self.env, OUIJA_STATE=self.home + "/st")
+        if url:
+            env["OUIJA_URL"] = url
+        return subprocess.run([str(self.link), *args], capture_output=True, text=True, env=env, timeout=120)
+
+    def test_update_from_published_tarball(self):
+        if not shutil.which("curl"):
+            self.skipTest("curl not installed")
+        v1, v2 = self.tarball("9.0.1"), self.tarball("9.0.2")
+        r = self.sh(env=dict(self.env, OUIJA_URL=v1.as_uri()))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("ouija update", r.stdout)
+        self.assertIn("sha256=" + hashlib.sha256(v1.read_bytes()).hexdigest(), (self.dest / ".source").read_text())
+        self.assertTrue((self.dest / "install.sh").is_file())
+        # same tarball: nothing to do
+        r = self.ouija("update", url=v1.as_uri())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("up to date", r.stdout)
+        # a new one: --check only reports, a wrong --sha256 changes nothing
+        r = self.ouija("update", "--check", url=v2.as_uri())
+        self.assertIn("9.0.1 -> 9.0.2", r.stdout)
+        r = self.ouija("update", "--sha256", "0" * 64, url=v2.as_uri())
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("9.0.1", self.ouija("--version").stdout)
+        # the real update, with the right hash; config is kept
+        self.conf.write_text('{"mine": true}')
+        r = self.ouija("update", "--sha256", hashlib.sha256(v2.read_bytes()).hexdigest(), url=v2.as_uri())
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("9.0.1 -> 9.0.2", r.stdout)
+        self.assertIn("9.0.2", self.ouija("--version").stdout)
+        self.assertEqual(self.conf.read_text(), '{"mine": true}')
+        self.assertFalse(Path(str(self.dest) + ".old").exists() or Path(str(self.dest) + ".new").exists())
+        # an unreachable source changes nothing
+        r = self.ouija("update", url=Path(self.home, "missing.tar.gz").as_uri())
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("9.0.2", self.ouija("--version").stdout)
+
+    def test_update_refuses_bad_tarball_and_checkouts(self):
+        r = self.sh("--from", str(ROOT))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        bad = Path(self.home, "bad.tar.gz")
+        with tarfile.open(bad, "w:gz") as t:
+            info = tarfile.TarInfo("ouija-main/../../escape.txt"); data = b"x"; info.size = 1
+            import io; t.addfile(info, io.BytesIO(data))
+        (self.dest / ".source").write_text("source=" + bad.as_uri() + "\nsha256=none\n")
+        r = self.ouija("update")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertFalse(Path(self.home, "escape.txt").exists())
+        # a checkout (no .source) is told to use git
+        r = subprocess.run([sys.executable, str(ROOT / "bin/ouija"), "update"], capture_output=True, text=True,
+                           env=dict(self.env), timeout=30)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("git pull", r.stderr)
 
     def test_unknown_option(self):
         self.assertEqual(self.sh("--bogus").returncode, 2)

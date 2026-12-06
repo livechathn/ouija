@@ -5,6 +5,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/livechathn/ouija/main/install.sh | sh -s -- --sha256 <hex>   # verify the release tarball
 #   sh install.sh --from ./ouija-open                           # install from a local checkout
 #   sh install.sh --uninstall                                   # remove (config and history are kept)
+#   ouija update                                                # later: update from the public repo
 #
 # OUIJA_URL overrides the tarball URL. Your existing config is never overwritten.
 set -eu
@@ -55,9 +56,9 @@ if [ -n "$FROM" ]; then
 else
   command -v curl >/dev/null 2>&1 || { echo "curl is required" >&2; exit 1; }
   curl -fsSL "$URL" -o "$tmp/ouija.tar.gz"
+  if command -v sha256sum >/dev/null 2>&1; then got="$(sha256sum "$tmp/ouija.tar.gz" | cut -d' ' -f1)"
+  else got="$(shasum -a 256 "$tmp/ouija.tar.gz" | cut -d' ' -f1)"; fi
   if [ -n "$SHA" ]; then
-    if command -v sha256sum >/dev/null 2>&1; then got="$(sha256sum "$tmp/ouija.tar.gz" | cut -d' ' -f1)"
-    else got="$(shasum -a 256 "$tmp/ouija.tar.gz" | cut -d' ' -f1)"; fi
     [ "$got" = "$SHA" ] || { echo "SHA-256 mismatch: expected $SHA, got $got. Nothing installed." >&2; exit 1; }
     echo "SHA-256 verified"
   else
@@ -69,9 +70,16 @@ fi
 [ -f "$src/bin/ouija" ] && [ -d "$src/ouija" ] || { echo "not an ouija source tree: $src" >&2; exit 1; }
 
 if [ -e "$LINK" ] && [ ! -L "$LINK" ]; then echo "$LINK exists and is not a symlink; not touching it" >&2; exit 1; fi
-rm -rf "$DEST"; mkdir -p "$DEST" "$(dirname "$LINK")"
-cp -R "$src/bin" "$src/ouija" "$src/examples" "$DEST/"
-chmod +x "$DEST/bin/ouija"
+# Build the new copy next to the old one, then swap, so a failed copy never leaves a broken install.
+mkdir -p "$(dirname "$DEST")" "$(dirname "$LINK")"
+rm -rf "$DEST.new" "$DEST.old"; mkdir "$DEST.new"
+cp -R "$src/bin" "$src/ouija" "$src/examples" "$DEST.new/"
+[ -f "$src/install.sh" ] && cp "$src/install.sh" "$DEST.new/install.sh"
+chmod +x "$DEST.new/bin/ouija"
+if [ -n "$FROM" ]; then printf 'source=local\n' > "$DEST.new/.source"
+else printf 'source=%s\nsha256=%s\n' "$URL" "$got" > "$DEST.new/.source"; fi
+[ -e "$DEST" ] && mv "$DEST" "$DEST.old"
+mv "$DEST.new" "$DEST"; rm -rf "$DEST.old"
 ln -sf "$DEST/bin/ouija" "$LINK"
 echo "installed to $DEST, linked $LINK"
 
@@ -84,5 +92,6 @@ cat <<EOF
 Next steps:
   1. edit $CONF (set each agent's launch command)
   2. ouija doctor     # checks the setup and prints MCP config examples
-  3. ouija up         # start the room (Ctrl-b d detaches)
+  3. ouija            # start the room, or come back to it (Ctrl-b d detaches)
+  later: ouija update # get the latest version from the public repo
 EOF

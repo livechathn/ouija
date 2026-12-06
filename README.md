@@ -166,6 +166,20 @@ Read these. This tool lets one process type into another process's terminal.
 - The snapshot and `last` files hold directory names and possibly screen text; they are private to your user (0600/0700). Hooks run `~/.local/state/ouija/hook-save.sh`, which only calls `ouija save`.
 - The MCP server never opens network ports; it speaks stdio and runs `tmux`.
 
+## Update
+
+```sh
+ouija update --check      # is there a newer version?
+ouija update              # download it from the public repo and reinstall
+ouija update --sha256 <hex>   # same, but refuse anything that does not match this hash
+```
+
+`update` downloads the same tarball the installer uses (or `OUIJA_URL`), refuses unsafe archives, and runs the
+new version's own `install.sh` on it. Your config and history are kept, and the new copy replaces the old one only
+after it is complete. Like the first install, it runs code from the repo: pin `--sha256` if you need to know exactly
+what you get. Agents and the chat that are already running keep the old code until you restart them
+(`ouija down`, then `ouija`). A git checkout is updated with `git pull`, not with this command.
+
 ## Uninstall
 
 ```sh

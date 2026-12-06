@@ -1,4 +1,4 @@
-"""`ouija` command line: up, chat, mcp, doctor, down."""
+"""`ouija` command line: up, chat, mcp, doctor, down, save, last, update."""
 from __future__ import annotations
 
 import argparse
@@ -200,11 +200,96 @@ Restart each agent once so it picks up the server.""")
     return 0 if ok else 1
 
 
+DEFAULT_URL = "https://github.com/livechathn/ouija/archive/refs/heads/main.tar.gz"
+MAX_TARBALL = 20 * 1024 * 1024
+
+
+def _read_source(root: Path) -> dict:
+    out = {}
+    for line in (root / ".source").read_text().splitlines():
+        k, _, v = line.partition("=")
+        out[k.strip()] = v.strip()
+    return out
+
+
+def _safe_extract(tgz: Path, into: Path) -> Path:
+    """Extract a release tarball with one top-level directory; refuse absolute paths, '..' and links."""
+    import tarfile
+    with tarfile.open(tgz, "r:gz") as t:
+        members = t.getmembers()
+        tops = {m.name.split("/", 1)[0] for m in members if m.name}
+        if len(tops) != 1:
+            raise RuntimeError("the tarball must have exactly one top-level directory")
+        for m in members:
+            parts = Path(m.name).parts
+            if m.name.startswith("/") or ".." in parts or not (m.isfile() or m.isdir()):
+                raise RuntimeError(f"refusing tarball entry: {m.name}")
+        t.extractall(into, members=members)
+    return into / tops.pop()
+
+
+def cmd_update(args) -> int:
+    import hashlib
+    import re
+    import subprocess
+    import tempfile
+    import urllib.request
+    if not (ROOT / ".source").is_file():
+        print(f"ouija: {ROOT} was not installed by install.sh (a git checkout?). Use `git pull` there instead.", file=sys.stderr)
+        return 1
+    dest = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "ouija"
+    if dest.resolve() != ROOT.resolve():
+        print(f"ouija: running from {ROOT} but the installer would update {dest}; set XDG_DATA_HOME to match.", file=sys.stderr)
+        return 1
+    src = _read_source(ROOT)
+    recorded = src.get("source", "")
+    url = os.environ.get("OUIJA_URL") or (recorded if re.match(r"^(https|file)://", recorded) else DEFAULT_URL)
+    with tempfile.TemporaryDirectory(prefix="ouija-update-") as tmp:
+        tgz = Path(tmp, "ouija.tar.gz")
+        try:
+            with urllib.request.urlopen(url, timeout=60) as r, open(tgz, "wb") as f:
+                got = 0
+                while chunk := r.read(65536):
+                    got += len(chunk)
+                    if got > MAX_TARBALL:
+                        raise RuntimeError("download is larger than expected; nothing changed")
+                    f.write(chunk)
+        except OSError as e:
+            print(f"ouija: could not download {url}: {e}; nothing changed.", file=sys.stderr)
+            return 1
+        sha = hashlib.sha256(tgz.read_bytes()).hexdigest()
+        if args.sha256 and sha != args.sha256.lower():
+            print(f"ouija: SHA-256 mismatch (expected {args.sha256}, got {sha}); nothing changed.", file=sys.stderr)
+            return 1
+        tree = _safe_extract(tgz, Path(tmp, "src"))
+        m = re.search(r'__version__ = "([^"]+)"', (tree / "ouija/__init__.py").read_text())
+        new = m.group(1) if m else "?"
+        if sha == src.get("sha256") and not args.force:
+            print(f"ouija {__version__} is up to date ({url})")
+            return 0
+        if args.check:
+            print(f"update available: {__version__} -> {new} ({url})")
+            return 0
+        if not (tree / "install.sh").is_file() or not (tree / "bin/ouija").is_file():
+            raise RuntimeError("the download is not an ouija source tree; nothing changed")
+        r = subprocess.run(["sh", str(tree / "install.sh"), "--from", str(tree)], capture_output=True, text=True, timeout=120)
+        if r.returncode != 0:
+            print(r.stdout + r.stderr, file=sys.stderr)
+            print("ouija: the installer failed; the previous version is still in place.", file=sys.stderr)
+            return 1
+        (dest / ".source").write_text(f"source={url}\nsha256={sha}\n")
+    print(f"updated ouija {__version__} -> {new} from {url}")
+    if not args.sha256:
+        print("note: no --sha256 given, download not pinned to a known hash")
+    print("running agents and the chat keep the old code until restarted (`ouija down` then `ouija`).")
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="ouija", description="A tmux room where CLI AI agents and a human message each other.")
     ap.add_argument("--version", action="version", version=f"ouija {__version__}")
     ap.add_argument("--config", help="path to agents.json (same as OUIJA_CONFIG)")
-    sub = ap.add_subparsers(dest="cmd", metavar="{up,chat,mcp,doctor,down,save,last}")
+    sub = ap.add_subparsers(dest="cmd", metavar="{up,chat,mcp,doctor,down,save,last,update}")
     up = sub.add_parser("up", help="create (or attach to) the tmux session from the config")
     up.add_argument("--no-attach", action="store_true", help="create the session but do not attach")
     up.set_defaults(fn=cmd_up)
@@ -221,6 +306,11 @@ def main(argv=None) -> int:
     la.add_argument("window")
     la.add_argument("-n", type=int, default=0, help="only the last N lines")
     la.set_defaults(fn=cmd_last)
+    upd = sub.add_parser("update", help="update this install from the public repo")
+    upd.add_argument("--check", action="store_true", help="only say whether an update is available")
+    upd.add_argument("--sha256", help="refuse the download unless it has this SHA-256")
+    upd.add_argument("--force", action="store_true", help="reinstall even if already up to date")
+    upd.set_defaults(fn=cmd_update)
     args = ap.parse_args(argv)
     if args.config:
         os.environ["OUIJA_CONFIG"] = args.config
