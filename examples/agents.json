@@ -1,0 +1,35 @@
+{
+  "session": "ouija",
+  "human": "human",
+  "human_window": "room",
+  "agents": [
+    {
+      "id": "agent-a",
+      "window": "agent-a",
+      "aliases": ["a"],
+      "cwd": "~",
+      "command": "echo 'Replace this command with your agent CLI (for example: claude)'"
+    },
+    {
+      "id": "agent-b",
+      "window": "agent-b",
+      "aliases": ["b"],
+      "cwd": "~",
+      "command": "echo 'Replace this command with your agent CLI (for example: opencode)'"
+    },
+    {
+      "id": "agent-c",
+      "window": "agent-c",
+      "aliases": ["c"],
+      "cwd": "~",
+      "command": "echo 'Replace this command with your agent CLI (for example: codex)'",
+      "extra_enter": false
+    },
+    {
+      "id": "shell",
+      "window": "shell",
+      "aliases": [],
+      "command": ""
+    }
+  ]
+}

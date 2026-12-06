@@ -1,0 +1,467 @@
+"""End-to-end tests. They use a throwaway tmux server (tmux -L <random socket>); real sessions are never touched.
+
+Run:  python3 -m unittest discover -s tests -v
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import uuid
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from ouija import bus, chat, config, session, tmuxio  # noqa: E402
+
+HAVE_TMUX = shutil.which("tmux") is not None
+
+
+def make_config(path, **over):
+    data = {"session": "room", "human": "human", "human_window": "hroom",
+            "agents": [{"id": "agent-a", "window": "agent-a", "aliases": ["a"]},
+                       {"id": "agent-b", "window": "agent-b", "aliases": ["b"]}]}
+    data.update(over)
+    Path(path).write_text(json.dumps(data))
+    return data
+
+
+class Base(unittest.TestCase):
+    """Isolated env: temp config/state, dedicated tmux socket, no inherited TMUX variables."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="ouija-test-")
+        self.sock = "ouija-test-" + uuid.uuid4().hex[:10]
+        self.saved = dict(os.environ)
+        for k in ("TMUX", "TMUX_PANE", "OUIJA_ME", "OUIJA_SESSION"):
+            os.environ.pop(k, None)
+        os.environ.update(OUIJA_CONFIG=os.path.join(self.tmp, "agents.json"), OUIJA_STATE=os.path.join(self.tmp, "state"),
+                          OUIJA_SOCKET=self.sock, OUIJA_CONFIRM_TIMEOUT="5")
+        make_config(os.environ["OUIJA_CONFIG"])
+
+    def tearDown(self):
+        subprocess.run(["tmux", "-L", self.sock, "kill-server"], capture_output=True)
+        os.environ.clear()
+        os.environ.update(self.saved)
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def start_room(self, b_cmd="cat"):
+        rc, out = tmuxio.run("new-session", "-d", "-s", "room", "-n", "agent-a", "cat")
+        self.assertEqual(rc, 0, out)
+        rc, out = tmuxio.run("new-window", "-t", "=room:", "-n", "agent-b", b_cmd)
+        self.assertEqual(rc, 0, out)
+        time.sleep(0.5)  # let the panes start
+
+    def pane(self, window):
+        return tmuxio.list_windows("room")[window]["pane"]
+
+
+class ConfigTests(Base):
+    def bad(self, **over):
+        with self.assertRaises(config.ConfigError):
+            config.validate(dict(make_config(os.environ["OUIJA_CONFIG"]), **over))
+
+    def test_valid_example_config(self):
+        cfg = config.load(ROOT / "examples" / "agents.json")
+        self.assertEqual([a.id for a in cfg.agents], ["agent-a", "agent-b", "agent-c", "shell"])
+        self.assertEqual(cfg.resolve("A")[1].id, "agent-a")      # alias, case-insensitive
+        self.assertEqual(cfg.resolve("human")[0], "human")
+
+    def test_rejections(self):
+        self.bad(agents=[])
+        self.bad(agents="x")
+        self.bad(session="bad name;")
+        self.bad(human="Bad Name")
+        self.bad(agents=[{"id": "x"}, {"id": "x", "window": "y"}])                       # duplicate id
+        self.bad(agents=[{"id": "x", "window": "w"}, {"id": "y", "window": "w"}])        # duplicate window
+        self.bad(agents=[{"id": "x", "aliases": ["human"]}])                             # alias = human name
+        self.bad(agents=[{"id": "all"}])                                                 # reserved
+        self.bad(agents=[{"id": "x", "window": "a;b"}])                                  # bad window
+        self.bad(agents=[{"id": "x", "aliases": "nope"}])
+
+    def test_missing_and_broken_file(self):
+        with self.assertRaises(config.ConfigError):
+            config.load(Path(self.tmp) / "nope.json")
+        Path(self.tmp, "broken.json").write_text("{not json")
+        with self.assertRaises(config.ConfigError):
+            config.load(Path(self.tmp) / "broken.json")
+
+    def test_env_paths(self):
+        self.assertEqual(config.config_path(), Path(os.environ["OUIJA_CONFIG"]))
+        self.assertEqual(config.state_dir(), Path(os.environ["OUIJA_STATE"]))
+
+
+class SanitizeTests(unittest.TestCase):
+    def test_single_line_no_control(self):
+        out = bus.sanitize("hello\nworld\r\n\x1b[31mred\x00\x07\ttab")
+        self.assertNotIn("\n", out)
+        self.assertNotRegex(out, r"[\x00-\x1f\x7f]")
+        self.assertIn("hello world", out)
+
+    def test_length_cap(self):
+        self.assertEqual(len(bus.sanitize("x" * 20000)), bus.MAX_TEXT)
+
+    def test_mention_parsing(self):
+        cfg = config.load(ROOT / "examples" / "agents.json")
+        self.assertEqual(chat.parse(cfg, "@a hi there"), (["agent-a"], "@a hi there"))
+        t, text = chat.parse(cfg, "@a @agent-b hi")
+        self.assertEqual(t, ["agent-a", "agent-b"])
+        self.assertEqual(chat.parse(cfg, "@all go")[0], ["agent-a", "agent-b", "agent-c", "shell"])
+        self.assertEqual(chat.parse(cfg, "@a")[1], "")
+        self.assertEqual(chat.parse(cfg, "no mention")[0], [])
+        self.assertEqual(chat.parse(cfg, "mail me at x@nobody.org")[0], [])
+
+
+@unittest.skipUnless(HAVE_TMUX, "tmux not installed")
+class BusTests(Base):
+    def test_delivery_and_confirmation(self):
+        self.start_room()
+        os.environ["OUIJA_ME"] = "agent-a"
+        res = bus.tool_say({"to": "b", "text": "ping from a"})
+        self.assertTrue(res.startswith("Delivered to agent-b"), res)
+        self.assertIn("confirmed", res)
+        _, text = tmuxio.pane_text(self.pane("agent-b"))
+        self.assertIn("[from agent-a | hop 1] ping from a", text)
+        _, other = tmuxio.pane_text(self.pane("agent-a"))
+        self.assertNotIn("ping from a", other)                  # nothing leaked to the sender's pane
+
+    def test_unconfirmed_when_target_swallows(self):
+        # echo off + output discarded: the paste arrives but is never displayed
+        self.start_room(b_cmd="sh -c 'stty -echo; exec cat >/dev/null'")
+        os.environ["OUIJA_ME"] = "agent-a"
+        os.environ["OUIJA_CONFIRM_TIMEOUT"] = "1"
+        res = bus.tool_say({"to": "agent-b", "text": "anyone there"})
+        self.assertIn("NOT seen", res)
+        self.assertTrue(res.startswith("SENT"), res)
+
+    def test_unknown_target_refused(self):
+        self.start_room()
+        os.environ["OUIJA_ME"] = "agent-a"
+        with self.assertRaisesRegex(bus.OuijaError, "unknown target"):
+            bus.tool_say({"to": "mallory", "text": "hi"})
+        self.assertEqual(bus.history(), [])
+
+    def test_self_and_empty_refused(self):
+        self.start_room()
+        os.environ["OUIJA_ME"] = "agent-a"
+        with self.assertRaisesRegex(bus.OuijaError, "yourself"):
+            bus.tool_say({"to": "a", "text": "hi"})
+        with self.assertRaisesRegex(bus.OuijaError, "missing text"):
+            bus.tool_say({"to": "b", "text": " \n\t "})
+
+    def test_injection_is_flattened(self):
+        self.start_room()
+        os.environ["OUIJA_ME"] = "agent-a"
+        bus.tool_say({"to": "b", "text": "line1\nline2\x1b[2Jboom"})
+        _, text = tmuxio.pane_text(self.pane("agent-b"))
+        self.assertIn("line1 line2 [2Jboom", text.replace("\x1b", " "))
+        self.assertEqual(len(bus.history()), 1)
+        self.assertNotIn("\n", bus.history()[0]["text"])
+
+    def test_history_and_inbox(self):
+        self.start_room()
+        os.environ["OUIJA_ME"] = "agent-a"
+        bus.tool_say({"to": "agent-b", "text": "one"})
+        bus.tool_say({"to": "human", "text": "for the human"})
+        lines = (Path(os.environ["OUIJA_STATE"]) / "bus.jsonl").read_text().splitlines()
+        self.assertEqual([json.loads(x)["to"] for x in lines], ["agent-b", "human"])
+        self.assertEqual(set(json.loads(lines[0])), {"ts", "from", "to", "hop", "text"})
+        os.environ["OUIJA_ME"] = "agent-b"
+        inbox = bus.tool_inbox({})
+        self.assertIn("agent-a -> agent-b", inbox)
+        self.assertNotIn("for the human", inbox)
+        os.environ["OUIJA_ME"] = "human"
+        self.assertIn("for the human", bus.tool_inbox({}))
+
+    def test_human_target_injects_nothing(self):
+        self.start_room()
+        os.environ["OUIJA_ME"] = "agent-a"
+        res = bus.tool_say({"to": "human", "text": "secret-token-123"})
+        self.assertIn("nothing was typed", res)
+        for w in ("agent-a", "agent-b"):
+            self.assertNotIn("secret-token-123", tmuxio.pane_text(self.pane(w))[1])
+
+    def test_hop_counter(self):
+        self.start_room()
+        os.environ["OUIJA_ME"] = "agent-a"
+        bus.tool_say({"to": "b", "text": "first"})
+        os.environ["OUIJA_ME"] = "agent-b"
+        res = bus.tool_say({"to": "a", "text": "reply"})
+        self.assertIn("hop 2", res)
+
+    def test_identity_from_tmux_window(self):
+        self.start_room()
+        os.environ["TMUX_PANE"] = self.pane("agent-b")
+        self.assertEqual(bus.whoami(config.load()), "agent-b")
+        os.environ["TMUX_PANE"] = "%99999"
+        self.assertEqual(bus.whoami(config.load()), "unknown")
+
+    def test_who(self):
+        self.start_room()
+        os.environ["OUIJA_ME"] = "agent-a"
+        out = bus.tool_who({})
+        self.assertIn("agent-a (you): alive", out)
+        self.assertIn("agent-b: alive", out)
+        self.assertIn("human (human)", out)
+
+    def test_no_session(self):
+        os.environ["OUIJA_ME"] = "agent-a"
+        self.assertIn("No tmux session", bus.tool_who({}))
+
+    def test_mcp_stdio_roundtrip(self):
+        self.start_room()
+        env = dict(os.environ, OUIJA_ME="agent-a")
+        reqs = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+                {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "say", "arguments": {"to": "b", "text": "via mcp"}}},
+                {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "say", "arguments": {"to": "zzz", "text": "x"}}}]
+        p = subprocess.run([sys.executable, str(ROOT / "bin" / "ouija"), "mcp"], input="\n".join(map(json.dumps, reqs)) + "\n",
+                           capture_output=True, text=True, env=env, timeout=30)
+        out = {r["id"]: r for r in map(json.loads, p.stdout.splitlines())}
+        self.assertEqual({t["name"] for t in out[2]["result"]["tools"]}, {"who", "say", "inbox"})
+        self.assertIn("Delivered to agent-b", out[3]["result"]["content"][0]["text"])
+        self.assertTrue(out[4]["result"]["isError"])
+
+
+@unittest.skipUnless(HAVE_TMUX, "tmux not installed")
+class LauncherTests(Base):
+    def run_cli(self, *args):
+        return subprocess.run([sys.executable, str(ROOT / "bin" / "ouija"), *args], capture_output=True, text=True,
+                              env=os.environ.copy(), timeout=30)
+
+    def test_up_and_down(self):
+        make_config(os.environ["OUIJA_CONFIG"], agents=[
+            {"id": "agent-a", "window": "agent-a", "command": "cat"}, {"id": "agent-b", "window": "agent-b", "command": "cat"}])
+        r = self.run_cli("up", "--no-attach")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        time.sleep(0.8)
+        self.assertEqual(sorted(tmuxio.list_windows("room")), ["agent-a", "agent-b", "hroom"])
+        self.assertIn("is running", self.run_cli("up", "--no-attach").stdout)    # idempotent
+        # launched windows carry their identity: a message sent from the human room reaches agent-b
+        os.environ["OUIJA_ME"] = "human"
+        self.assertTrue(bus.tool_say({"to": "agent-b", "text": "hello from up"}).startswith("Delivered"))
+        r = self.run_cli("down")
+        self.assertIn("stopped", r.stdout)
+        self.assertIsNone(tmuxio.list_windows("room"))
+
+    def test_up_rejects_bad_config(self):
+        Path(os.environ["OUIJA_CONFIG"]).write_text('{"agents": []}')
+        r = self.run_cli("up", "--no-attach")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("agents", r.stderr)
+
+    def test_doctor_smoke(self):
+        r = self.run_cli("doctor", "--smoke")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("[ok] smoke: Delivered", r.stdout)
+        self.assertFalse(tmuxio.have_tmux() and subprocess.run(
+            ["tmux", "-L", self.sock, "ls"], capture_output=True).returncode == 0)
+
+    def test_install_hint(self):
+        from ouija import cli
+        self.assertEqual(cli.install_hint(False, False), "")
+        self.assertIn("tmux", cli.install_hint(False, True))
+
+    def test_doctor(self):
+        r = self.run_cli("doctor")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        for needle in ("[ok] python", "[ok] tmux", "[ok] config", "claude mcp add", "opencode", "mcp_servers.ouija"):
+            self.assertIn(needle, r.stdout)
+        os.environ["OUIJA_CONFIG"] = os.path.join(self.tmp, "missing.json")
+        r = self.run_cli("doctor")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("[FAIL] config", r.stdout)
+
+
+@unittest.skipUnless(HAVE_TMUX, "tmux not installed")
+class SnapshotTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.dir_a = os.path.realpath(tempfile.mkdtemp(prefix="ouija-cwd-a-"))
+        self.dir_b = os.path.realpath(tempfile.mkdtemp(prefix="ouija-cwd-b-"))
+        self.cfgdata = make_config(os.environ["OUIJA_CONFIG"], last_lines=50, agents=[
+            {"id": "agent-a", "window": "agent-a", "cwd": self.dir_a, "command": "echo FRESH-A; exec cat"},
+            {"id": "agent-b", "window": "agent-b", "cwd": self.dir_b, "command": "echo FRESH-B; exec cat",
+             "resume": "echo RESUMED-B; exec cat"}])
+
+    def tearDown(self):
+        super().tearDown()
+        shutil.rmtree(self.dir_a, ignore_errors=True)
+        shutil.rmtree(self.dir_b, ignore_errors=True)
+
+    def cli(self, *args):
+        return subprocess.run([sys.executable, str(ROOT / "bin" / "ouija"), *args], capture_output=True, text=True,
+                              env=os.environ.copy(), timeout=60)
+
+    def windows(self):
+        return sorted((tmuxio.list_windows("room") or {}))
+
+    def text(self, w):
+        return tmuxio.pane_text(self.pane(w))[1]
+
+    def kill_server(self):
+        subprocess.run(["tmux", "-L", self.sock, "kill-server"], capture_output=True)
+        time.sleep(0.3)
+
+    def snap(self):
+        return json.loads(session.snap_path().read_text())
+
+    def test_save_kill_restore(self):
+        self.assertEqual(self.cli("up", "--no-attach").returncode, 0)
+        time.sleep(0.8)
+        self.assertIn("FRESH-A", self.text("agent-a"))
+        # user-made state: a renamed extra window in another dir, and a split pane
+        tmuxio.run("new-window", "-t", "=room:", "-n", "scratch", "-c", self.dir_b)
+        tmuxio.run("split-window", "-d", "-t", "=room:=agent-a", "-c", self.dir_b)
+        time.sleep(0.5)
+        self.assertEqual(self.cli("save").returncode, 0)
+        before = self.snap()
+        self.kill_server()
+        self.assertEqual(self.windows(), [])
+        r = self.cli()                               # bare `ouija`: restores, then tries to attach (no tty here)
+        self.assertIn("restored session 'room'", r.stdout, r.stdout + r.stderr)
+        time.sleep(0.8)
+        self.assertEqual(self.windows(), ["agent-a", "agent-b", "hroom", "scratch"])
+        after = session.capture(config.load())
+        self.assertEqual([w["name"] for w in after["windows"]], [w["name"] for w in before["windows"]])   # order kept
+        panes = {w["name"]: [os.path.realpath(p["cwd"]) for p in w["panes"]] for w in after["windows"]}
+        self.assertEqual(panes["agent-a"], [self.dir_a, self.dir_b])                                    # cwd + split
+        self.assertEqual(panes["agent-b"], [self.dir_b])
+        self.assertEqual(panes["scratch"], [self.dir_b])
+        self.assertIn("FRESH-A", self.text("agent-a"))                                                   # no resume: command
+        self.assertIn("RESUMED-B", self.text("agent-b"))                                                 # resume wins
+        self.assertNotIn("FRESH-B", self.text("agent-b"))
+        self.assertEqual(self.text("scratch").count("RESUMED"), 0)
+
+    def test_idempotent_no_duplicates(self):
+        self.cli("up", "--no-attach")
+        n = len(tmuxio.run("list-windows", "-t", "=room", "-F", "#{window_id}")[1].splitlines())
+        r = self.cli("up", "--no-attach")
+        self.assertIn("is running", r.stdout)
+        self.assertEqual(len(tmuxio.run("list-windows", "-t", "=room", "-F", "#{window_id}")[1].splitlines()), n)
+
+    def test_missing_cwd_falls_back_to_home(self):
+        self.cli("up", "--no-attach")
+        tmuxio.run("new-window", "-t", "=room:", "-n", "gone", "-c", self.dir_a)
+        time.sleep(0.4)
+        self.cli("save")
+        self.kill_server()
+        shutil.rmtree(self.dir_a)
+        r = self.cli("up", "--no-attach")
+        self.assertIn("is gone; using home", r.stdout, r.stdout + r.stderr)
+        self.assertIn("gone", self.windows())
+
+    def test_snapshot_private_and_backup(self):
+        self.cli("up", "--no-attach")
+        self.assertEqual(oct(session.snap_path().stat().st_mode & 0o777), "0o600")
+        tmuxio.run("new-window", "-t", "=room:", "-n", "second")
+        deadline = time.time() + 15                       # the after-new-window hook saves by itself
+        while time.time() < deadline and "second" not in session.snap_path().read_text():
+            time.sleep(0.3)
+        first_names = ["hroom", "agent-a", "agent-b"]
+        self.assertIn("unchanged", self.cli("save").stdout)
+        bak = session.snap_path().with_name("layout.json.bak")
+        self.assertTrue(bak.exists())
+        self.assertEqual(oct(bak.stat().st_mode & 0o777), "0o600")
+        self.assertNotIn("second", [w["name"] for w in json.loads(bak.read_text())["windows"]])
+        self.assertIn("second", [w["name"] for w in self.snap()["windows"]])
+        self.assertNotIn("second", first_names)
+
+    def test_never_saves_empty_over_good(self):
+        self.cli("up", "--no-attach")
+        good = session.snap_path().read_text()
+        self.kill_server()
+        r = self.cli("save")
+        self.assertIn("nothing to save", r.stdout)
+        self.assertEqual(session.snap_path().read_text(), good)
+
+    def test_down_keeps_layout_and_forget_drops_it(self):
+        self.cli("up", "--no-attach")
+        time.sleep(0.5)
+        self.cli("down")
+        time.sleep(0.5)
+        self.assertEqual(sorted(w["name"] for w in self.snap()["windows"]), ["agent-a", "agent-b", "hroom"])
+        self.cli("down", "--forget")
+        self.assertFalse(session.snap_path().exists())
+
+    def test_corrupt_snapshot_falls_back_to_config(self):
+        self.cli("up", "--no-attach")
+        self.kill_server()
+        session.snap_path().write_text("{ this is not json")
+        r = self.cli("up", "--no-attach")
+        self.assertIn("corrupt", r.stdout)
+        self.assertIn("created session 'room' from the config", r.stdout)
+        time.sleep(0.5)
+        self.assertEqual(self.windows(), ["agent-a", "agent-b", "hroom"])
+        self.assertIn("FRESH-A", self.text("agent-a"))
+
+    def test_corrupt_snapshot_uses_backup_when_good(self):
+        self.cli("up", "--no-attach")
+        tmuxio.run("new-window", "-t", "=room:", "-n", "second")
+        time.sleep(0.4)
+        self.cli("save")                                  # now layout.json has 'second', .bak does not
+        self.kill_server()
+        session.snap_path().write_text("garbage")
+        r = self.cli("up", "--no-attach")
+        self.assertIn("previous snapshot", r.stdout)
+        self.assertIn("restored session", r.stdout)
+
+    def test_snapshot_from_other_session_refused(self):
+        self.cli("up", "--no-attach")
+        self.kill_server()
+        data = self.snap()
+        data["session"] = "someone-else"
+        session.snap_path().write_text(json.dumps(data))
+        r = self.cli("up", "--no-attach")
+        self.assertIn("belongs to session 'someone-else'", r.stdout)
+        self.assertIn("created session", r.stdout)
+
+    def test_hook_fires_on_detach(self):
+        self.cli("up", "--no-attach")
+        time.sleep(0.5)
+        tmuxio.run("new-window", "-t", "=room:", "-n", "hooked")      # fires after-new-window itself
+        deadline = time.time() + 15
+        while time.time() < deadline and "hooked" not in session.snap_path().read_text():
+            time.sleep(0.3)
+        self.assertIn("hooked", session.snap_path().read_text(), "after-new-window hook did not save")
+        # client-detached: attach a control-mode client (needs no tty), then detach it
+        session.snap_path().unlink()
+        p = subprocess.Popen(["tmux", "-L", self.sock, "-C", "attach", "-t", "=room"], stdin=subprocess.PIPE,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True)
+        time.sleep(1)
+        p.stdin.write("detach\n")
+        p.stdin.flush()
+        p.stdin.close()
+        p.wait(timeout=10)
+        deadline = time.time() + 15
+        while time.time() < deadline and not session.snap_path().exists():
+            time.sleep(0.3)
+        self.assertTrue(session.snap_path().exists(), "client-detached hook did not save")
+
+    def test_last_lines_readable_not_injected(self):
+        self.cli("up", "--no-attach")
+        time.sleep(0.8)
+        self.cli("save")
+        r = self.cli("last", "agent-a")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("FRESH-A", r.stdout)
+        self.assertEqual(oct((session.snap_path().parent / "last" / "agent-a.txt").stat().st_mode & 0o777), "0o600")
+        self.assertEqual(self.cli("last", "../etc/passwd").returncode, 1)
+        self.kill_server()
+        self.cli("up", "--no-attach")
+        time.sleep(0.8)
+        self.assertEqual(self.text("agent-b").count("FRESH-A"), 0)       # nothing replayed anywhere
+
+    def test_resume_config_validation(self):
+        with self.assertRaises(config.ConfigError):
+            config.validate({"agents": [{"id": "x", "resume": 5}]})
+        with self.assertRaises(config.ConfigError):
+            config.validate({"agents": [{"id": "x"}], "last_lines": 99999})
+
+
+if __name__ == "__main__":
+    unittest.main()
