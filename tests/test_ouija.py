@@ -67,8 +67,8 @@ class ConfigTests(Base):
 
     def test_valid_example_config(self):
         cfg = config.load(ROOT / "examples" / "agents.json")
-        self.assertEqual([a.id for a in cfg.agents], ["agent-a", "agent-b", "agent-c", "shell"])
-        self.assertEqual(cfg.resolve("A")[1].id, "agent-a")      # alias, case-insensitive
+        self.assertEqual([a.id for a in cfg.agents], ["dae1", "dae2", "dae3", "dae4"])
+        self.assertEqual(cfg.resolve("A")[1].id, "dae1")      # alias, case-insensitive
         self.assertEqual(cfg.resolve("human")[0], "human")
 
     def test_rejections(self):
@@ -107,10 +107,10 @@ class SanitizeTests(unittest.TestCase):
 
     def test_mention_parsing(self):
         cfg = config.load(ROOT / "examples" / "agents.json")
-        self.assertEqual(chat.parse(cfg, "@a hi there"), (["agent-a"], "@a hi there"))
-        t, text = chat.parse(cfg, "@a @agent-b hi")
-        self.assertEqual(t, ["agent-a", "agent-b"])
-        self.assertEqual(chat.parse(cfg, "@all go")[0], ["agent-a", "agent-b", "agent-c", "shell"])
+        self.assertEqual(chat.parse(cfg, "@a hi there"), (["dae1"], "@a hi there"))
+        t, text = chat.parse(cfg, "@a @DAE2 hi")
+        self.assertEqual(t, ["dae1", "dae2"])
+        self.assertEqual(chat.parse(cfg, "@all go")[0], ["dae1", "dae2", "dae3", "dae4"])
         self.assertEqual(chat.parse(cfg, "@a")[1], "")
         self.assertEqual(chat.parse(cfg, "no mention")[0], [])
         self.assertEqual(chat.parse(cfg, "mail me at x@nobody.org")[0], [])
@@ -247,6 +247,35 @@ class LauncherTests(Base):
         r = self.run_cli("down")
         self.assertIn("stopped", r.stdout)
         self.assertIsNone(tmuxio.list_windows("room"))
+
+    def test_human_room_displays_and_sends_bracketed_paste(self):
+        make_config(os.environ["OUIJA_CONFIG"], agents=[
+            {"id": "DAE1", "window": "DAE1", "command": "cat"}])
+        r = self.run_cli("up", "--no-attach")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        human = self.pane("hroom")
+        agent = self.pane("DAE1")
+
+        def pane_contains(pane, expected):
+            deadline = time.monotonic() + 6
+            while True:
+                text = tmuxio.pane_text(pane)[1]
+                if expected in text:
+                    return text
+                if time.monotonic() >= deadline:
+                    self.fail(f"{expected!r} did not appear in the pane:\n{text}")
+                time.sleep(0.1)
+
+        frame = pane_contains(human, "tú ▸")
+        self.assertIn("DAE1", frame.splitlines()[0])
+        self.assertEqual(tmuxio.paste(human, "@DAE1 first line\nsecond line")[0], 0)
+        pane_contains(human, "tú ▸ @DAE1 first line second line")
+        self.assertNotIn("second line", tmuxio.pane_text(agent)[1])
+        self.assertEqual(tmuxio.run("send-keys", "-t", human, "Enter")[0], 0)
+        pane_contains(agent, "first line second line")
+        os.environ["OUIJA_ME"] = "dae1"
+        self.assertTrue(bus.tool_say({"to": "human", "text": "room received"}).startswith("Left for human"))
+        pane_contains(human, "room received")
 
     def test_up_rejects_bad_config(self):
         Path(os.environ["OUIJA_CONFIG"]).write_text('{"agents": []}')
@@ -544,7 +573,7 @@ class DiagnosticsTests(Base):
         Path(os.environ["OUIJA_CONFIG"]).write_text((ROOT / "examples" / "agents.json").read_text())
         r = subprocess.run([sys.executable, str(ROOT / "bin" / "ouija"), "up", "--no-attach"], capture_output=True,
                            text=True, env=os.environ.copy(), timeout=60)
-        self.assertIn("agent 'agent-a' still has a placeholder", r.stdout)
+        self.assertIn("agent 'dae1' still has a placeholder", r.stdout)
         self.assertIn("ouija connect", r.stdout)
         self.assertTrue(config.placeholder_agents(config.load()))
 

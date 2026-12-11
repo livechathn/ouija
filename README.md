@@ -28,8 +28,11 @@ closed terminal) it rebuilds your windows from the last saved layout; if nothing
 config. `Ctrl-b d` detaches and everything keeps running. Other commands: `ouija doctor` (checks, install hints, MCP
 snippets), `ouija doctor --smoke` (build, deliver one message, save, kill, restore, on a throwaway tmux server).
 
-In the room window (default `room`) type `@agent-a hello` or `@all status?`. Switch windows with
-`Ctrl-b <number>`.
+In window 0 (the human room, named `room` by default), type `@DAE1 hello` or `@all status?`.
+The robot roster stays at the top while the conversation scrolls. Use the mouse wheel or PgUp/PgDn
+to read earlier messages and look for `↓ N nuevos` when messages arrive while you're scrolled up.
+Use ↑/↓ to recall sent lines or return to your draft. Multiline paste stays in the input box until you
+press Enter. Use `/help` for commands, `/quit` to exit the chat, or `Ctrl-b <number>` to switch windows.
 
 Subcommands: `up [--no-attach]` (what bare `ouija` does), `connect`, `check`, `chat`, `mcp`, `doctor [--smoke]`, `save`,
 `last <window> [-n N]`, `down [--forget]`. Global option: `--config PATH`.
@@ -89,7 +92,7 @@ refused, a corrupt snapshot falls back to `.bak` and then to the config, and it 
 What restore does not do: it never types anything into a pane and never replays scrollback. Running programs are
 restarted, not revived; a CLI only gets its conversation back if its own resume command does that.
 Set `"last_lines": 200` in the config to also keep a plain-text copy of each window's last lines, written at each
-save and readable with `ouija last agent-a`. It is never injected anywhere. It may contain whatever was on screen,
+save and readable with `ouija last DAE1`. It is never injected anywhere. It may contain whatever was on screen,
 including secrets (files are 0600, directory 0700), so it is off by default.
 
 ## Configuration
@@ -103,8 +106,8 @@ The installer copies `examples/agents.json` there only if no config exists.
   "human": "human",
   "human_window": "room",
   "agents": [
-    {"id": "agent-a", "window": "agent-a", "aliases": ["a"], "cwd": "~", "command": "claude"},
-    {"id": "shell",   "window": "shell",   "command": ""}
+    {"id": "DAE1", "window": "DAE1", "aliases": ["a"], "cwd": "~", "command": "claude"},
+    {"id": "DAE2", "window": "DAE2", "command": ""}
   ]
 }
 ```
@@ -231,9 +234,11 @@ ouija down                                          # stop the session first, if
 ### Installer options
 
 `curl -fsSL https://raw.githubusercontent.com/livechathn/ouija/main/install.sh | sh -s -- --sha256 <hex>` verifies a release tarball (`OUIJA_URL` overrides the
-URL). `--from DIR` installs from a local checkout. No sudo is used; it writes only under `~/.local` and `~/.config`
-(or the XDG variables), and refuses to replace a `~/.local/bin/ouija` that is not a symlink. Read the script before
-piping it to a shell; it is short.
+URL). `--from DIR` installs from a local checkout. The installer uses your user directories and refuses
+to replace a `~/.local/bin/ouija` that is not a symlink. If `~/.local/bin` is missing from PATH, it
+adds a marked PATH block once to `~/.bashrc` and `~/.zshrc` (or `$ZDOTDIR/.zshrc`).
+Reload the appropriate file or run `~/.local/bin/ouija` in the current terminal. Uninstall leaves the
+PATH block in place for other commands in `~/.local/bin`. Read the script before piping it to a shell.
 
 ## Tests
 
