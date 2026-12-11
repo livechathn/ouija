@@ -56,16 +56,16 @@ class ConnectTests(unittest.TestCase):
         return p.read_text().splitlines() if p.exists() else []
 
     def agents(self):
-        return {a["id"]: a for a in json.loads(self.conf.read_text())["agents"]}
+        return {a["id"].lower(): a for a in json.loads(self.conf.read_text())["agents"]}
 
     exe = str(ROOT / "bin" / "ouija")      # no `ouija` on the fake PATH: the checkout's own entry point is used
 
     def test_claude_registers_without_identity_and_sets_command(self):
-        r = self.connect("--client", "claude", "--agent", "agent-a", "--yes")
+        r = self.connect("--client", "claude", "--agent", "dae1", "--yes")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn(f"claude mcp add -s user ouija -- {self.exe} mcp", self.calls())
         self.assertFalse(any("OUIJA_ME" in c for c in self.calls()))
-        cmd = self.agents()["agent-a"]["command"]
+        cmd = self.agents()["dae1"]["command"]
         self.assertEqual(cmd, shlex_quote(str(self.bin / "claude")))
         before = json.loads(self.orig)["agents"]
         after = json.loads(self.conf.read_text())["agents"]
@@ -76,15 +76,15 @@ class ConnectTests(unittest.TestCase):
         self.assertFalse(Path(str(self.conf) + ".tmp").exists())
 
     def test_as_pins_identity_for_codex(self):
-        r = self.connect("--client", "codex", "--as", "agent-b", "--yes")
+        r = self.connect("--client", "codex", "--as", "dae2", "--yes")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn(f"codex mcp add ouija --env OUIJA_ME=agent-b -- {self.exe} mcp", self.calls())
-        self.assertIn("codex", self.agents()["agent-b"]["command"])
+        self.assertIn(f"codex mcp add ouija --env OUIJA_ME=dae2 -- {self.exe} mcp", self.calls())
+        self.assertIn("codex", self.agents()["dae2"]["command"])
 
     def test_idempotent_replace(self):
-        self.connect("--client", "claude", "--agent", "agent-a", "--yes")
+        self.connect("--client", "claude", "--agent", "dae1", "--yes")
         first = self.conf.read_text()
-        r = self.connect("--client", "claude", "--agent", "agent-a", "--yes")
+        r = self.connect("--client", "claude", "--agent", "dae1", "--yes")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("already registered", r.stdout)
         log = self.calls()
@@ -94,46 +94,46 @@ class ConnectTests(unittest.TestCase):
         self.assertEqual(len((self.state / "claude.reg").read_text().splitlines()), 1)
 
     def test_keep_existing(self):
-        self.connect("--client", "claude", "--agent", "agent-a", "--yes")
+        self.connect("--client", "claude", "--agent", "dae1", "--yes")
         n = len(self.calls())
-        r = self.connect("--client", "claude", "--agent", "agent-a", stdin="n\nkeep\n")   # no pin, keep
+        r = self.connect("--client", "claude", "--agent", "dae1", stdin="n\nkeep\n")   # no pin, keep
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("kept the existing registration", r.stdout)
         self.assertEqual([c for c in self.calls()[n:] if " add " in c or " remove " in c], [])
 
     def test_interactive_pin_explains_tradeoff(self):
-        r = self.connect("--client", "claude", "--agent", "agent-c", stdin="y\n")
+        r = self.connect("--client", "claude", "--agent", "dae3", stdin="y\n")
         self.assertIn("ONE registration serves every window", r.stdout)
-        self.assertIn("claude mcp add -s user ouija -e OUIJA_ME=agent-c -- ", "\n".join(self.calls()))
+        self.assertIn("claude mcp add -s user ouija -e OUIJA_ME=dae3 -- ", "\n".join(self.calls()))
 
     def test_real_custom_command_not_overwritten_with_yes(self):
         data = json.loads(self.orig)
         data["agents"][0]["command"] = "my-own-cli --flag"
         self.conf.write_text(json.dumps(data))
-        self.connect("--client", "claude", "--agent", "agent-a", "--yes")
-        self.assertEqual(self.agents()["agent-a"]["command"], "my-own-cli --flag")
+        self.connect("--client", "claude", "--agent", "dae1", "--yes")
+        self.assertEqual(self.agents()["dae1"]["command"], "my-own-cli --flag")
 
     def test_opencode_and_replace_limit(self):
-        r = self.connect("--client", "opencode", "--agent", "agent-b", "--yes")
+        r = self.connect("--client", "opencode", "--agent", "dae2", "--yes")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn(f"opencode mcp add --global ouija -- {self.exe} mcp", self.calls())
-        r = self.connect("--client", "opencode", "--agent", "agent-b", "--yes")      # already there, no remove command
+        r = self.connect("--client", "opencode", "--agent", "dae2", "--yes")      # already there, no remove command
         self.assertEqual(r.returncode, 1)
         self.assertIn("no command to remove", r.stdout)
 
     def test_gemini_command_and_snippet_with_identity(self):
-        self.connect("--client", "gemini", "--agent", "agent-c", "--yes")
+        self.connect("--client", "gemini", "--agent", "dae3", "--yes")
         self.assertIn(f"gemini mcp add -s user ouija {self.exe} mcp", self.calls())
         n = len(self.calls())
         shutil.rmtree(self.state)
         self.state.mkdir()
-        r = self.connect("--client", "gemini", "--as", "agent-c", "--yes")
+        r = self.connect("--client", "gemini", "--as", "dae3", "--yes")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn('"OUIJA_ME": "agent-c"', r.stdout)
+        self.assertIn('"OUIJA_ME": "dae3"', r.stdout)
         self.assertFalse(any(" add " in c for c in self.calls()))
 
     def test_dry_run_changes_nothing(self):
-        r = self.connect("--client", "claude", "--agent", "agent-a", "--yes", "--dry-run")
+        r = self.connect("--client", "claude", "--agent", "dae1", "--yes", "--dry-run")
         self.assertIn("dry run", r.stdout)
         self.assertEqual(self.conf.read_text(), self.orig)
         self.assertFalse(any(" add " in c for c in self.calls()))
@@ -151,18 +151,18 @@ class ConnectTests(unittest.TestCase):
 
     def test_creates_config_when_missing(self):
         self.conf.unlink()
-        r = self.connect("--client", "claude", "--agent", "agent-a", "--yes")
+        r = self.connect("--client", "claude", "--agent", "dae1", "--yes")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("created", r.stdout)
-        self.assertIn("claude", self.agents()["agent-a"]["command"])
+        self.assertIn("claude", self.agents()["dae1"]["command"])
 
     def test_update_agent_command_unit(self):
-        connect.update_agent_command(self.conf, "agent-c", "tool --x")
-        self.assertEqual(self.agents()["agent-c"]["command"], "tool --x")
+        connect.update_agent_command(self.conf, "dae3", "tool --x")
+        self.assertEqual(self.agents()["dae3"]["command"], "tool --x")
         self.assertEqual(Path(str(self.conf) + ".bak").read_text(), self.orig)
         with self.assertRaises(config.ConfigError):
             connect.update_agent_command(self.conf, "ghost", "x")
-        self.assertEqual(self.agents()["agent-c"]["command"], "tool --x")
+        self.assertEqual(self.agents()["dae3"]["command"], "tool --x")
 
 
 def shlex_quote(s):

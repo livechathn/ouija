@@ -50,7 +50,7 @@ if [ -n "$missing" ]; then
   else echo "detected $os/$arch, no known package manager (brew, dnf, apt): install${pkgs} with your system's tools" >&2; fi
 fi
 
-tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' 0
 if [ -n "$FROM" ]; then
   src="$FROM"
 else
@@ -86,7 +86,31 @@ echo "installed to $DEST, linked $LINK"
 if [ -e "$CONF" ]; then echo "config kept: $CONF"
 else mkdir -p "$(dirname "$CONF")"; cp "$DEST/examples/agents.json" "$CONF"; echo "example config written: $CONF"; fi
 
-case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo "add ~/.local/bin to your PATH: export PATH=\"\$HOME/.local/bin:\$PATH\"" ;; esac
+add_path() {
+  rc="$1"
+  if [ -f "$rc" ] && grep -Fxq '# ouija: local bin on PATH' "$rc"; then
+    return
+  fi
+  mkdir -p "$(dirname "$rc")"
+  cat >> "$rc" <<'EOF'
+
+# ouija: local bin on PATH
+case ":$PATH:" in
+  *":$HOME/.local/bin:"*|*":$HOME/.local/bin/:"*) ;;
+  *) export PATH="$HOME/.local/bin:$PATH" ;;
+esac
+EOF
+  echo "added ~/.local/bin to PATH in $rc"
+}
+
+case ":$PATH:" in
+  *":$HOME/.local/bin:"*|*":$HOME/.local/bin/:"*) ;;
+  *)
+    add_path "${ZDOTDIR:-$HOME}/.zshrc"
+    add_path "$HOME/.bashrc"
+    echo "Reload your shell startup file, or use $LINK in this terminal."
+    ;;
+esac
 cat <<EOF
 
 Next steps:

@@ -4,30 +4,30 @@
   "human_window": "room",
   "agents": [
     {
-      "id": "agent-a",
-      "window": "agent-a",
+      "id": "DAE1",
+      "window": "DAE1",
       "aliases": ["a"],
       "cwd": "~",
       "command": "echo 'PLACEHOLDER: no agent CLI set for this window. Run: ouija connect'"
     },
     {
-      "id": "agent-b",
-      "window": "agent-b",
+      "id": "DAE2",
+      "window": "DAE2",
       "aliases": ["b"],
       "cwd": "~",
       "command": "echo 'PLACEHOLDER: no agent CLI set for this window. Run: ouija connect'"
     },
     {
-      "id": "agent-c",
-      "window": "agent-c",
+      "id": "DAE3",
+      "window": "DAE3",
       "aliases": ["c"],
       "cwd": "~",
       "command": "echo 'PLACEHOLDER: no agent CLI set for this window. Run: ouija connect'",
       "extra_enter": false
     },
     {
-      "id": "shell",
-      "window": "shell",
+      "id": "DAE4",
+      "window": "DAE4",
       "aliases": [],
       "command": ""
     }

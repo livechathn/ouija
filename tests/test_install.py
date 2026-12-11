@@ -68,10 +68,37 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(bad.returncode, 1)
         self.assertIn("mismatch", bad.stderr)
         self.assertFalse(self.dest.exists())                    # nothing installed on mismatch
-        ok = self.sh("--sha256", good, env=env)
+        ok = subprocess.run(["sh", "-s", "--", "--sha256", good],
+                            input=INSTALL.read_text(), capture_output=True, text=True, env=env, timeout=60)
         self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
         self.assertIn("SHA-256 verified", ok.stdout)
         self.assertTrue((self.dest / "bin/ouija").exists())
+
+    def test_adds_path_once_and_respects_zdotdir(self):
+        zdotdir = Path(self.home, "zsh settings")
+        bashrc = Path(self.home, ".bashrc")
+        zshrc = zdotdir / ".zshrc"
+        bashrc.write_text("# existing bash settings")
+        env = dict(self.env, ZDOTDIR=str(zdotdir))
+        for _ in range(2):
+            result = self.sh("--from", str(ROOT), env=env)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(Path(self.home, ".zshrc").exists())
+        self.assertTrue(bashrc.read_text().startswith("# existing bash settings\n"))
+        for shell, rc in (("bash", bashrc), ("zsh", zshrc)):
+            self.assertEqual(rc.read_text().count("# ouija: local bin on PATH"), 1)
+            if shutil.which(shell):
+                result = subprocess.run([shell, "-c", '. "$1"; . "$1"; printf "%s" "$PATH"',
+                                         shell, str(rc)], capture_output=True, text=True, env=env, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.split(os.pathsep).count(str(self.link.parent)), 1)
+
+    def test_leaves_startup_files_alone_when_path_already_set(self):
+        env = dict(self.env, PATH=f"{self.link.parent}{os.pathsep}{self.env['PATH']}")
+        result = self.sh("--from", str(ROOT), env=env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for rc in (".zshrc", ".bashrc"):
+            self.assertFalse(Path(self.home, rc).exists())
 
     def test_refuses_foreign_file_at_link(self):
         self.link.parent.mkdir(parents=True)
