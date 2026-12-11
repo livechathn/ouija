@@ -24,8 +24,16 @@ LEAVE_SCREEN = ESC + "?2004l" + ESC + "?1006l" + ESC + "?1000l" + ESC + "?7h" + 
 PASTE_START, PASTE_END = ESC + "200~", ESC + "201~"
 KEY = re.compile(r"\x1b(?:\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]|O[\x40-\x7e])")
 WHEEL = re.compile(r"\x1b\[<(\d+);\d+;\d+M")
-ROBOTS = (("[•‿•]", 45), ("╡◉─◉╞", 213), ("⟦▪⌄▪⟧", 220), ("‹◆─◆›", 120),
-          ("{◌□◌}", 209), ("[×⌁×]", 111), ("╡⌐■⌐╞", 159), ("⟦○▽○⟧", 183))
+ROBOTS = (
+    (("╭─┴─╮", "├•‿•┤", "╱╞═╡╲"), "[•‿•]", 45),
+    (("┌─╥─┐", "╡◉─◉╞", "╘═╩═╛"), "╡◉─◉╞", 213),
+    (("╔╧═╧╗", "║▪⌄▪║", "╥╚╦╝╥"), "⟦▪⌄▪⟧", 220),
+    (("╔═◇═╗", "╞◆─◆╡", "╙╢◈╟╜"), "‹◆─◆›", 120),
+    (("╭╾┴╼╮", "│◌□◌│", "╰╦═╦╯"), "{◌□◌}", 209),
+    (("╒═┬═╕", "│×⌁×│", "╱└─┘╲"), "[×⌁×]", 111),
+    (("╭─╖─╮", "╡⌐■⌐╞", "╘╬═╬╛"), "╡⌐■⌐╞", 159),
+    (("┌─╨─┐", "│○▽○│", "╚╤═╤╝"), "⟦○▽○⟧", 183),
+)
 MAX_DRAFT = 6000
 
 
@@ -74,7 +82,7 @@ class Entry:
 class Room:
     def __init__(self, cfg):
         self.cfg = cfg
-        self.colors = {a.id: ROBOTS[i % len(ROBOTS)][1] for i, a in enumerate(cfg.agents)}
+        self.colors = {a.id: ROBOTS[i % len(ROBOTS)][2] for i, a in enumerate(cfg.agents)}
         self.color = "NO_COLOR" not in os.environ
         self.state = {"traffic": True}
         self.incoming = queue.Queue()
@@ -97,21 +105,31 @@ class Room:
     def paint(self, text, code):
         return f"{ESC}{code}m{text}{RESET}" if self.color else text
 
-    def header(self, columns):
+    def header(self, columns, available_rows):
+        if available_rows < 2:
+            return []
         prefix = fit(" OUIJA", columns)
         remaining = columns - width(prefix)
-        agents = self.cfg.agents
-        tiles = [(fit(a.id.upper(), 10), *ROBOTS[i % len(ROBOTS)]) for i, a in enumerate(agents)]
-        # Compact portraits first on narrow terminals, then summarize agents that do not fit.
-        compact = sum(width(name) + width(face) + 3 for name, face, _ in tiles) > remaining
-        for i, (name, face, color) in enumerate(tiles):
+        tiles = [(fit(a.id.upper(), 10), *ROBOTS[i % len(ROBOTS)]) for i, a in enumerate(self.cfg.agents)]
+        sizes = [max(map(width, (*art, name))) for name, art, _, _ in tiles]
+        if available_rows >= 8 and sum(sizes) + 2 * len(tiles) <= remaining:
+            lines = [prefix, " " * len(prefix), " " * len(prefix), " " * len(prefix)]
+            for (name, art, _, color), size in zip(tiles, sizes):
+                for row, part in enumerate((*art, name)):
+                    padding = size - width(part)
+                    centered = " " * (padding // 2) + part + " " * (padding - padding // 2)
+                    lines[row] += "  " + self.paint(centered, f"1;38;5;{color}")
+            return lines
+        # Use single-line faces when portraits would crowd the conversation.
+        compact = sum(width(name) + width(face) + 2 for name, _, face, _ in tiles) > remaining
+        for i, (name, _, face, color) in enumerate(tiles):
             tile = " " + (face[1:-1] if compact else face) + " " + name
             reserve = len(f" +{len(tiles) - i - 1}") if i < len(tiles) - 1 else 0
             if width(tile) + reserve > remaining:
-                return prefix + fit(f" +{len(tiles) - i}", remaining)
+                return [prefix + fit(f" +{len(tiles) - i}", remaining)]
             prefix += self.paint(tile, f"1;38;5;{color}")
             remaining -= width(tile)
-        return prefix
+        return [prefix]
 
     def render_entry(self, entry):
         if entry.color is None:
@@ -162,13 +180,13 @@ class Room:
     def frame(self, columns, rows):
         self.columns, self.rows = columns, rows
         boxed = columns >= 12 and rows >= 5
-        header = rows >= 3
-        prefix = "│ tú ▸ " if boxed else "▸ " if columns >= 4 else ""
+        prefix = "│ you ▸ " if boxed else "▸ " if columns >= 4 else ""
         space = max(1, columns - width(prefix) - (2 if boxed else 0))
         text, cursor = self.input_view(space)
         input_line = self.paint(prefix, "1;38;5;45") + text
-        top = int(header)
         bottom = rows - (4 if boxed else 1)
+        header = self.header(columns, bottom)
+        top = len(header)
         self.area_height = max(0, bottom - top)
         lines = [line for entry in self.entries for line in self.render_entry(entry)]
         self.offset = min(self.offset, max(0, len(lines) - self.area_height))
@@ -176,12 +194,12 @@ class Room:
         visible = lines[max(0, end - self.area_height):end]
         visible = [""] * (self.area_height - len(visible)) + visible
         if self.offset and visible:
-            count = f"↓ {self.unread} nuevo{'s' if self.unread != 1 else ''}"
+            count = f"↓ {self.unread} new"
             label = (count + " · " if self.unread else "↓ ") + "PgDn / wheel"
             visible[-1] = self.paint(fit(label, columns), "1;38;5;45")
         if not self.offset:
             self.unread = 0
-        screen = ([self.header(columns)] if header else []) + visible
+        screen = header + visible
         if boxed:
             def edge(line):
                 return self.paint(line, "38;5;30")
@@ -233,7 +251,7 @@ class Room:
             if not targets or not message:
                 self.add(Entry("Use @name or @all followed by a message. See /who."))
                 return
-            title = "tú → " + " ".join("@" + target for target in targets)
+            title = "you → " + " ".join("@" + target for target in targets)
             self.add(Entry(title, message, 45))
             self.outgoing.put((targets, message))
 

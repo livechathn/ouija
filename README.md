@@ -29,8 +29,9 @@ config. `Ctrl-b d` detaches and everything keeps running. Other commands: `ouija
 snippets), `ouija doctor --smoke` (build, deliver one message, save, kill, restore, on a throwaway tmux server).
 
 In window 0 (the human room, named `room` by default), type `@DAE1 hello` or `@all status?`.
-The robot roster stays at the top while the conversation scrolls. Use the mouse wheel or PgUp/PgDn
-to read earlier messages and look for `↓ N nuevos` when messages arrive while you're scrolled up.
+The robot roster stays at the top while the conversation scrolls. Each robot has a three-line portrait,
+with single-line faces on narrow or short terminals. Use the mouse wheel or PgUp/PgDn to read earlier
+messages and look for `↓ N new` when messages arrive while you're scrolled up.
 Use ↑/↓ to recall sent lines or return to your draft. Multiline paste stays in the input box until you
 press Enter. Use `/help` for commands, `/quit` to exit the chat, or `Ctrl-b <number>` to switch windows.
 

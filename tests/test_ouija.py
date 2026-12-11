@@ -266,10 +266,10 @@ class LauncherTests(Base):
                     self.fail(f"{expected!r} did not appear in the pane:\n{text}")
                 time.sleep(0.1)
 
-        frame = pane_contains(human, "tú ▸")
-        self.assertIn("DAE1", frame.splitlines()[0])
+        frame = pane_contains(human, "you ▸")
+        self.assertIn("DAE1", "\n".join(frame.splitlines()[:4]))
         self.assertEqual(tmuxio.paste(human, "@DAE1 first line\nsecond line")[0], 0)
-        pane_contains(human, "tú ▸ @DAE1 first line second line")
+        pane_contains(human, "you ▸ @DAE1 first line second line")
         self.assertNotIn("second line", tmuxio.pane_text(agent)[1])
         self.assertEqual(tmuxio.run("send-keys", "-t", human, "Enter")[0], 0)
         pane_contains(agent, "first line second line")

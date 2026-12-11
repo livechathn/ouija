@@ -16,9 +16,18 @@ class RoomTests(unittest.TestCase):
 
     def test_roster_and_input_fit_narrow_and_wide_terminals(self):
         room = self.room
-        self.assertRegex(room.header(80), r"DAE1.*DAE2.*DAE3.*DAE4")
-        self.assertEqual(room.header(80).count("\n"), 0)
-        self.assertIn("+", room.header(20))
+        portrait = room.header(80, 20)
+        self.assertEqual(len(portrait), 4)
+        self.assertIn("╭─┴─╮", portrait[0])
+        self.assertIn("├•‿•┤", portrait[1])
+        self.assertIn("╱╞═╡╲", portrait[2])
+        self.assertRegex(portrait[3], r"DAE1.*DAE2.*DAE3.*DAE4")
+        narrow = room.header(30, 20)
+        short = room.header(80, 5)
+        self.assertEqual(len(narrow), 1)
+        self.assertIn("+", narrow[0])
+        self.assertEqual(len(short), 1)
+        self.assertIn("[•‿•] DAE1", short[0])
         room.receive("dae1", room.cfg.human, "12:00", "漢" * 40)
         room.feed("@DAE1 looking good")
         for columns, rows in ((1, 1), (2, 4), (20, 7), (80, 24)):
@@ -26,7 +35,16 @@ class RoomTests(unittest.TestCase):
             lines = re.findall(r"\x1b\[(\d+);1H\x1b\[2K([^\x1b]*)", frame)
             self.assertEqual([int(row) for row, _ in lines], list(range(1, rows + 1)))
             self.assertTrue(all(width(line) <= columns for _, line in lines))
-        self.assertIn("│ tú ▸ @DAE1 looking good", room.frame(80, 24))
+        self.assertIn("│ you ▸ @DAE1 looking good", room.frame(80, 24))
+
+    def test_eight_portraits_fit_standard_terminal(self):
+        cfg = config.validate({"agents": [{"id": f"DAE{i}"} for i in range(1, 9)]})
+        room = Room(cfg)
+        room.color = False
+        header = room.header(80, 20)
+        self.assertEqual(len(header), 4)
+        self.assertIn("DAE8", header[3])
+        self.assertTrue(all(width(line) <= 80 for line in header))
 
     def test_scroll_preserves_position_and_reports_new_messages(self):
         room = self.room
@@ -39,7 +57,7 @@ class RoomTests(unittest.TestCase):
         room.receive("dae1", room.cfg.human, "12:00", "new message")
         self.assertGreater(room.offset, previous)
         frame = room.frame(80, 12)
-        self.assertIn("↓ 1 nuevo", frame)
+        self.assertIn("↓ 1 new", frame)
         self.assertNotIn("new message", frame)
         offset = room.offset
         room.feed("\x1b[<65;10;4M")
@@ -56,6 +74,7 @@ class RoomTests(unittest.TestCase):
         self.assertTrue(room.outgoing.empty())
         room.feed("\r")
         self.assertEqual(room.outgoing.get_nowait(), (["dae1"], "@DAE1 first second"))
+        self.assertIn("you → @dae1", room.frame(80, 24))
 
     def test_history_restores_draft_and_cursor_can_edit(self):
         room = self.room
