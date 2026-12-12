@@ -351,6 +351,7 @@ def main(argv=None) -> int:
     la.add_argument("-n", type=int, default=0, help="only the last N lines")
     la.set_defaults(fn=cmd_last)
     cn = sub.add_parser("connect", help="register ouija as an MCP server in an agent CLI and set its launch command")
+    cn.add_argument("--remove", action="store_true", help="remove the named client's MCP registration")
     cn.add_argument("--auto", action="store_true", help="connect all detected CLIs using an unedited example config")
     cn.add_argument("--client", choices=connect.CLIENTS)
     cn.add_argument("--as", dest="as_", metavar="AGENT_ID", help="pin OUIJA_ME for this registration (default: identity comes from the tmux window)")

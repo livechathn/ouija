@@ -41,12 +41,13 @@ Subcommands: `up [--no-attach]` (what bare `ouija` does), `connect`, `check`, `c
 
 ## Connect an agent CLI
 
-Open a new terminal after installing, then run `ouija connect --auto`. It detects `claude`, `codex`, `opencode`,
-and `agy` (Antigravity CLI) on your PATH, registers Ouija in each, and gives each detected client a DAE window.
+Open a new terminal after installing, then run `ouija connect` (`--auto` also works). It detects `claude`, `codex`, `opencode`,
+and `agy` (Antigravity CLI) on your PATH, also looking in `~/.opencode/bin` for OpenCode. It registers Ouija in each, and gives each detected client a DAE window.
 It can replace an unedited example from earlier releases. It skips custom configs and keeps registrations that
-already exist. Then run `ouija` to open the room.
+already exist. If a registration fails, it continues with the others and lists what to retry.
+Then run `ouija` to open the room.
 
-Use `ouija connect` for interactive setup of a single client. It finds the absolute path of the installed `ouija`, registers it as an MCP server named `ouija` using that CLI's own `mcp add` command, and puts the
+Use `ouija connect --client NAME` for guided setup of a single client. It finds the absolute path of the installed `ouija`, registers it as an MCP server named `ouija` using that CLI's own `mcp add` command, and puts the
 CLI in an agent's `command` in `agents.json` (replacing the placeholder; a `.bak` is kept and the write is atomic;
 other agents are not touched). It is idempotent: if `ouija` is already registered you choose replace or keep
 (`--yes` replaces). A command you wrote yourself is never overwritten without asking. Flags: `--client NAME`,
@@ -65,10 +66,13 @@ Commands run, as read from each CLI's `--help` (the test suite uses fake CLIs, n
 ```sh
 claude mcp add -s user ouija [-e OUIJA_ME=ID] -- /abs/path/ouija mcp
 codex mcp add ouija [--env OUIJA_ME=ID] -- /abs/path/ouija mcp
-opencode mcp add --global [--env OUIJA_ME=ID] ouija -- /abs/path/ouija mcp
 agy mcp add [--env OUIJA_ME=ID] ouija /abs/path/ouija mcp
 agy mcp list
 ```
+
+For OpenCode, Ouija detects the CLI version and edits only its server entry in the global
+`opencode/opencode.json` under `$XDG_CONFIG_HOME` or `~/.config`. It backs up the previous JSON before writing.
+Use `ouija connect --client opencode --remove` to remove that entry.
 
 `ouija check` reports the room, who you are and where that comes from, and whether each window is alive; the MCP
 tool `check` gives agents the same, read-only. `ouija check --send-test AGENT` additionally sends one test message

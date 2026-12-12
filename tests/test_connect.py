@@ -16,11 +16,13 @@ from ouija import config, connect  # noqa: E402
 FAKE = """#!/bin/sh
 c=$(basename "$0"); d="$FAKE_STATE"
 echo "$c $*" >> "$d/calls.log"
+if [ "${FAIL_CLIENT:-}" = "$c" ] && [ "$2" = add ]; then exit 9; fi
 case "$c $1 $2" in
   "claude mcp get"|"codex mcp get") [ -f "$d/$c.reg" ] && { cat "$d/$c.reg"; exit 0; }; echo "not found" >&2; exit 1 ;;
-  "claude mcp add"|"codex mcp add"|"opencode mcp add"|"agy mcp add") echo "$*" > "$d/$c.reg"; exit 0 ;;
+  "claude mcp add"|"codex mcp add"|"agy mcp add") echo "$*" > "$d/$c.reg"; exit 0 ;;
   "claude mcp remove"|"codex mcp remove"|"agy mcp remove") rm -f "$d/$c.reg"; exit 0 ;;
-  "opencode mcp list"|"agy mcp list") [ -f "$d/$c.reg" ] && echo "ouija  connected"; echo "other-server  connected"; exit 0 ;;
+  "opencode --version ") echo 1.19.6; exit 0 ;;
+  "agy mcp list") [ -f "$d/$c.reg" ] && echo "ouija  connected"; echo "other-server  connected"; exit 0 ;;
 esac
 exit 3
 """
@@ -96,15 +98,16 @@ class ConnectTests(unittest.TestCase):
     def test_keep_existing(self):
         self.connect("--client", "claude", "--agent", "dae1", "--yes")
         n = len(self.calls())
-        r = self.connect("--client", "claude", "--agent", "dae1", stdin="n\nkeep\n")   # no pin, keep
+        r = self.connect("--client", "claude", "--agent", "dae1", stdin="keep\n")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("kept the existing registration", r.stdout)
         self.assertEqual([c for c in self.calls()[n:] if " add " in c or " remove " in c], [])
 
-    def test_interactive_pin_explains_tradeoff(self):
-        r = self.connect("--client", "claude", "--agent", "dae3", stdin="y\n")
-        self.assertIn("ONE registration serves every window", r.stdout)
-        self.assertIn("claude mcp add -s user ouija -e OUIJA_ME=dae3 -- ", "\n".join(self.calls()))
+    def test_interactive_setup_does_not_prompt_for_identity(self):
+        result = self.connect("--client", "claude", "--agent", "dae1")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("Pin OUIJA_ME", result.stdout)
+        self.assertFalse(any("OUIJA_ME" in call for call in self.calls()))
 
     def test_real_custom_command_not_overwritten_with_yes(self):
         data = json.loads(self.orig)
@@ -113,13 +116,42 @@ class ConnectTests(unittest.TestCase):
         self.connect("--client", "claude", "--agent", "dae1", "--yes")
         self.assertEqual(self.agents()["dae1"]["command"], "my-own-cli --flag")
 
-    def test_opencode_and_replace_limit(self):
-        r = self.connect("--client", "opencode", "--agent", "dae2", "--yes")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn(f"opencode mcp add --global ouija -- {self.exe} mcp", self.calls())
-        r = self.connect("--client", "opencode", "--agent", "dae2", "--yes")      # already there, no remove command
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("no command to remove", r.stdout)
+    def test_opencode_direct_config_preserves_other_settings_and_removes_symmetrically(self):
+        path = self.home / ".config/opencode/opencode.json"
+        path.parent.mkdir(parents=True)
+        original = {"theme": "dark", "mcp": {"another": {"type": "local", "command": ["example"]}}}
+        raw = json.dumps(original)
+        path.write_text(raw)
+        opencode = self.home / ".opencode/bin/opencode"
+        opencode.parent.mkdir(parents=True)
+        (self.bin / "opencode").rename(opencode)
+        args = ("--client", "opencode", "--as", "dae2", "--yes")
+        result = self.connect(*args)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("1.19.6", result.stdout)
+        self.assertEqual(json.loads(path.read_text()), {**original, "mcp": {**original["mcp"], "ouija": {
+            "type": "local", "enabled": True, "command": [self.exe, "mcp"], "environment": {"OUIJA_ME": "dae2"},
+        }}})
+        self.assertEqual(self.agents()["dae2"]["command"], str(opencode))
+        backup = path.with_name("opencode.json.ouija.bak")
+        self.assertEqual(backup.read_text(), raw)
+        self.assertEqual(backup.stat().st_mode & 0o777, 0o600)
+
+        saved = path.stat().st_mtime_ns
+        self.assertEqual(self.connect(*args).returncode, 0)
+        self.assertEqual(path.stat().st_mtime_ns, saved)
+        result = self.connect("--client", "opencode", "--remove")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(json.loads(path.read_text()), original)
+        self.assertEqual(self.calls(), ["opencode --version"] * 3)
+
+    def test_auto_keeps_an_existing_opencode_pin(self):
+        self.assertEqual(self.connect().returncode, 0)
+        self.assertEqual(self.connect("--client", "opencode", "--as", "dae3", "--yes").returncode, 0)
+        path = self.home / ".config/opencode/opencode.json"
+        pinned = path.read_bytes()
+        self.assertEqual(self.connect().returncode, 0)
+        self.assertEqual(path.read_bytes(), pinned)
 
     def test_agy_detects_registers_verifies_and_replaces(self):
         self.env["PATH"] = f"{self.bin}:/usr/bin:/bin"
@@ -152,7 +184,7 @@ class ConnectTests(unittest.TestCase):
         self.assertEqual([a["command"] for a in self.agents().values()],
                          [str(self.bin / name) for name in ("claude", "codex", "opencode", "agy")])
         self.assertFalse(any("OUIJA_ME" in call for call in self.calls()))
-        for client in ("claude", "codex", "opencode", "agy"):
+        for client in ("claude", "codex", "agy"):
             self.assertTrue(any(call.startswith(f"{client} mcp add ") for call in self.calls()))
         self.assertEqual(self.conf.with_suffix(".json.bak").read_text(), self.orig)
 
@@ -164,11 +196,25 @@ class ConnectTests(unittest.TestCase):
         for client in ("claude", "codex", "opencode"):
             (self.bin / client).unlink()
 
-        result = self.connect("--auto")
+        result = self.connect()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(list(self.agents()), ["dae1"])
         self.assertEqual(self.agents()["dae1"]["command"], str(self.bin / "agy"))
         self.assertEqual(json.loads(self.conf.with_suffix(".json.bak").read_text()), original)
+
+    def test_auto_continues_after_failure_and_retries_without_renumbering(self):
+        self.env["FAIL_CLIENT"] = "codex"
+        first = self.connect()
+        self.assertEqual(first.returncode, 1)
+        self.assertIn("Failed: codex", first.stderr)
+        self.assertIn("Ready: claude, opencode, agy", first.stdout)
+        slots = {key: agent["command"] for key, agent in self.agents().items()}
+        self.assertEqual(list(slots), ["dae1", "dae2", "dae3"])
+        del self.env["FAIL_CLIENT"]
+        result = self.connect()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual({key: self.agents()[key]["command"] for key in slots}, slots)
+        self.assertEqual(self.agents()["dae4"]["command"], str(self.bin / "codex"))
 
     def test_auto_preserves_an_edited_placeholder_config(self):
         data = json.loads(self.orig)
@@ -194,7 +240,7 @@ class ConnectTests(unittest.TestCase):
         self.env["PATH"] = "/usr/bin:/bin"
         r = self.connect("--yes")
         self.assertEqual(r.returncode, 1)
-        self.assertIn("no agent CLI found", r.stderr)
+        self.assertIn("no supported agent CLI found", r.stderr)
         r = self.connect("--client", "claude", "--yes")                              # CLI missing: snippet, no crash
         self.assertEqual(r.returncode, 1)
         self.assertIn("claude mcp add", r.stdout)
