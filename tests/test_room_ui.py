@@ -1,9 +1,11 @@
+import os
 import re
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from ouija import chat, config
+from ouija import chat, config, portraits
 from ouija.room_ui import Entry, Room, width
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -16,12 +18,7 @@ class RoomTests(unittest.TestCase):
 
     def test_roster_and_input_fit_narrow_and_wide_terminals(self):
         room = self.room
-        portrait = room.header(80, 20)
-        self.assertEqual(len(portrait), 4)
-        self.assertIn("╭─┴─╮", portrait[0])
-        self.assertIn("├•‿•┤", portrait[1])
-        self.assertIn("╱╞═╡╲", portrait[2])
-        self.assertRegex(portrait[3], r"DAE1.*DAE2.*DAE3.*DAE4")
+        self.assertEqual(len(room.header(80, 20)), 1)
         narrow = room.header(30, 20)
         short = room.header(80, 5)
         self.assertEqual(len(narrow), 1)
@@ -37,14 +34,40 @@ class RoomTests(unittest.TestCase):
             self.assertTrue(all(width(line) <= columns for _, line in lines))
         self.assertIn("│ you ▸ @DAE1 looking good", room.frame(80, 24))
 
-    def test_eight_portraits_fit_standard_terminal(self):
+    def test_eight_pixel_portraits_fit_standard_terminal(self):
         cfg = config.validate({"agents": [{"id": f"DAE{i}"} for i in range(1, 9)]})
-        room = Room(cfg)
-        room.color = False
+        with patch.dict(os.environ, {}, clear=True):
+            room = Room(cfg)
         header = room.header(80, 20)
-        self.assertEqual(len(header), 4)
-        self.assertIn("DAE8", header[3])
-        self.assertTrue(all(width(line) <= 80 for line in header))
+        self.assertEqual(len(header), 6)
+        self.assertRegex(header[-1], r"DAE1.*DAE2.*DAE3.*DAE4.*DAE5.*DAE6.*DAE7.*DAE8")
+        self.assertTrue(any("▀" in row for row in header))
+        self.assertTrue(any("▄" in row for row in header))
+        self.assertTrue(any("█" in row for row in header))
+        self.assertIn("\x1b[38;5;", "".join(header))
+        self.assertIn(";48;5;", "".join(header))
+        for line in header:
+            self.assertLessEqual(width(re.sub(r"\x1b\[[0-9;]+m", "", line)), 80)
+        self.assertEqual(len(room.header(77, 20)), 1)
+        self.assertEqual(len(room.header(80, 9)), 1)
+
+    def test_truecolor_and_no_color_rosters(self):
+        with patch.dict(os.environ, {"COLORTERM": "truecolor"}, clear=True):
+            header = Room(self.room.cfg).header(80, 20)
+        self.assertIn("\x1b[38;2;", "".join(header))
+        self.assertIn(";48;2;", "".join(header))
+        with patch.dict(os.environ, {"COLORTERM": "24bit", "NO_COLOR": ""}, clear=True):
+            header = Room(self.room.cfg).header(80, 20)
+        self.assertEqual(len(header), 1)
+        self.assertIn("[•‿•] DAE1", header[0])
+        self.assertNotIn("\x1b", header[0])
+
+    def test_pixel_art_has_eight_distinct_uniform_bitmaps(self):
+        self.assertEqual(len(set(portraits.ART)), 8)
+        for bitmap in portraits.ART:
+            self.assertEqual(len(bitmap), 10)
+            for row in bitmap:
+                self.assertRegex(row, r"^[.ASHVE]{8}$")
 
     def test_scroll_preserves_position_and_reports_new_messages(self):
         room = self.room
