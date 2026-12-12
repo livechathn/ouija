@@ -33,7 +33,7 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertTrue(self.link.is_symlink())
         self.assertTrue(self.conf.is_file())
-        self.assertIn("Next steps", r.stdout)
+        self.assertIn("ouija connect --auto", r.stdout)
         # the installed command works and finds the example config
         d = subprocess.run([str(self.link), "doctor"], capture_output=True, text=True,
                            env=dict(self.env, OUIJA_STATE=self.home + "/st"), timeout=30)

@@ -1,5 +1,5 @@
 """`ouija connect` tests. They use fake agent CLIs on a temporary PATH and a temporary HOME; the real claude, codex,
-opencode and gemini are never run and no real client config is touched."""
+opencode and agy are never run and no real client config is touched."""
 import json
 import os
 import shutil
@@ -18,9 +18,9 @@ c=$(basename "$0"); d="$FAKE_STATE"
 echo "$c $*" >> "$d/calls.log"
 case "$c $1 $2" in
   "claude mcp get"|"codex mcp get") [ -f "$d/$c.reg" ] && { cat "$d/$c.reg"; exit 0; }; echo "not found" >&2; exit 1 ;;
-  "claude mcp add"|"codex mcp add"|"opencode mcp add"|"gemini mcp add") echo "$*" > "$d/$c.reg"; exit 0 ;;
-  "claude mcp remove"|"codex mcp remove"|"gemini mcp remove") rm -f "$d/$c.reg"; exit 0 ;;
-  "opencode mcp list"|"gemini mcp list") [ -f "$d/$c.reg" ] && echo "ouija  connected"; echo "other-server  connected"; exit 0 ;;
+  "claude mcp add"|"codex mcp add"|"opencode mcp add"|"agy mcp add") echo "$*" > "$d/$c.reg"; exit 0 ;;
+  "claude mcp remove"|"codex mcp remove"|"agy mcp remove") rm -f "$d/$c.reg"; exit 0 ;;
+  "opencode mcp list"|"agy mcp list") [ -f "$d/$c.reg" ] && echo "ouija  connected"; echo "other-server  connected"; exit 0 ;;
 esac
 exit 3
 """
@@ -35,7 +35,7 @@ class ConnectTests(unittest.TestCase):
         self.bin.mkdir()
         self.state = Path(self.tmp, "fakestate")
         self.state.mkdir()
-        for name in ("claude", "codex", "opencode", "gemini"):
+        for name in ("claude", "codex", "opencode", "agy"):
             (self.bin / name).write_text(FAKE)
             (self.bin / name).chmod(0o755)
         self.conf = Path(self.tmp, "agents.json")
@@ -121,16 +121,66 @@ class ConnectTests(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("no command to remove", r.stdout)
 
-    def test_gemini_command_and_snippet_with_identity(self):
-        self.connect("--client", "gemini", "--agent", "dae3", "--yes")
-        self.assertIn(f"gemini mcp add -s user ouija {self.exe} mcp", self.calls())
-        n = len(self.calls())
-        shutil.rmtree(self.state)
-        self.state.mkdir()
-        r = self.connect("--client", "gemini", "--as", "dae3", "--yes")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn('"OUIJA_ME": "dae3"', r.stdout)
-        self.assertFalse(any(" add " in c for c in self.calls()))
+    def test_agy_detects_registers_verifies_and_replaces(self):
+        self.env["PATH"] = f"{self.bin}:/usr/bin:/bin"
+        for client in ("claude", "codex", "opencode"):
+            (self.bin / client).unlink()
+        result = self.connect("--agent", "dae1", "--yes")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("agent CLIs found on PATH: agy", result.stdout)
+        self.assertEqual(self.agents()["dae1"]["command"], shlex_quote(str(self.bin / "agy")))
+
+        result = self.connect("--client", "agy", "--as", "dae1", "--yes")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls(), [
+            "agy mcp list",
+            f"agy mcp add ouija {self.exe} mcp",
+            "agy mcp list",
+            "agy mcp list",
+            "agy mcp remove ouija",
+            f"agy mcp add --env OUIJA_ME=dae1 ouija {self.exe} mcp",
+            "agy mcp list",
+        ])
+
+    def test_agy_inserts_separator_for_dash_prefixed_command(self):
+        self.assertEqual(connect.add_argv("agy", "-launcher", "dae1"),
+                         ["agy", "mcp", "add", "--env", "OUIJA_ME=dae1", "ouija", "--", "-launcher", "mcp"])
+
+    def test_auto_configures_all_detected_clients_from_stock_example(self):
+        result = self.connect("--auto")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual([a["command"] for a in self.agents().values()],
+                         [str(self.bin / name) for name in ("claude", "codex", "opencode", "agy")])
+        self.assertFalse(any("OUIJA_ME" in call for call in self.calls()))
+        for client in ("claude", "codex", "opencode", "agy"):
+            self.assertTrue(any(call.startswith(f"{client} mcp add ") for call in self.calls()))
+        self.assertEqual(self.conf.with_suffix(".json.bak").read_text(), self.orig)
+
+    def test_auto_migrates_unedited_old_config_and_keeps_only_detected_clients(self):
+        original = json.loads(self.orig)
+        for agent, name in zip(original["agents"], ("agent-a", "agent-b", "agent-c", "shell")):
+            agent["id"] = agent["window"] = name
+        self.conf.write_text(json.dumps(original))
+        for client in ("claude", "codex", "opencode"):
+            (self.bin / client).unlink()
+
+        result = self.connect("--auto")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(list(self.agents()), ["dae1"])
+        self.assertEqual(self.agents()["dae1"]["command"], str(self.bin / "agy"))
+        self.assertEqual(json.loads(self.conf.with_suffix(".json.bak").read_text()), original)
+
+    def test_auto_preserves_an_edited_placeholder_config(self):
+        data = json.loads(self.orig)
+        data["agents"][0]["cwd"] = "/my/work"
+        edited = json.dumps(data)
+        self.conf.write_text(edited)
+
+        result = self.connect("--auto")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("kept your existing config", result.stdout)
+        self.assertEqual(self.conf.read_text(), edited)
+        self.assertEqual(self.calls(), [])
 
     def test_dry_run_changes_nothing(self):
         r = self.connect("--client", "claude", "--agent", "dae1", "--yes", "--dry-run")

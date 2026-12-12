@@ -272,7 +272,9 @@ def _reply(msg_id, result=None, error=None) -> None:
 
 
 def handle(msg: dict) -> None:
-    method, msg_id = msg.get("method"), msg.get("id")
+    if "id" not in msg:
+        return  # JSON-RPC notifications never get a reply.
+    method, msg_id = msg.get("method"), msg["id"]
     if method == "initialize":
         asked = (msg.get("params") or {}).get("protocolVersion") or PROTOCOL_VERSION
         _reply(msg_id, {"protocolVersion": asked, "capabilities": {"tools": {}},
@@ -295,7 +297,7 @@ def handle(msg: dict) -> None:
             _reply(msg_id, {"content": [{"type": "text", "text": text}]})
     elif method == "ping":
         _reply(msg_id, {})
-    elif msg_id is not None:
+    else:
         _reply(msg_id, error={"code": -32601, "message": f"method not supported: {method}"})
 
 
@@ -308,8 +310,11 @@ def serve() -> None:
             msg = json.loads(line)
         except json.JSONDecodeError:
             continue
+        if not isinstance(msg, dict):
+            _reply(None, error={"code": -32600, "message": "invalid JSON-RPC request"})
+            continue
         try:
             handle(msg)
         except Exception as e:  # noqa: BLE001
-            if msg.get("id") is not None:
+            if "id" in msg:
                 _reply(msg["id"], error={"code": -32603, "message": str(e)})

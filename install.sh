@@ -114,8 +114,8 @@ esac
 cat <<EOF
 
 Next steps:
-  1. edit $CONF (set each agent's launch command)
-  2. ouija doctor     # checks the setup and prints MCP config examples
-  3. ouija            # start the room, or come back to it (Ctrl-b d detaches)
+  1. ouija connect --auto  # registers installed agent CLIs and sets up the example config
+  2. ouija                 # start or rejoin the room (Ctrl-b d detaches)
+  optional: ouija doctor   # check the setup
   later: ouija update # get the latest version from the public repo
 EOF

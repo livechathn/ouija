@@ -18,7 +18,7 @@ through a small MCP server. Standard library only (Python >= 3.9), tmux on PATH,
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/livechathn/ouija/main/install.sh | sh        # or: sh install.sh --from ./ouija
-ouija connect                               # register ouija in your agent CLI and set its launch command
+ouija connect --auto                        # configure installed agent CLIs
 ouija                                       # start (or resume) the room
 ouija check                                 # self-test: room, identity, windows alive
 ```
@@ -41,8 +41,12 @@ Subcommands: `up [--no-attach]` (what bare `ouija` does), `connect`, `check`, `c
 
 ## Connect an agent CLI
 
-`ouija connect` finds agent CLIs on your PATH (claude, codex, opencode, gemini), finds the absolute path of the
-installed `ouija`, registers it as an MCP server named `ouija` using that CLI's own `mcp add` command, and puts the
+Open a new terminal after installing, then run `ouija connect --auto`. It detects `claude`, `codex`, `opencode`,
+and `agy` (Antigravity CLI) on your PATH, registers Ouija in each, and gives each detected client a DAE window.
+It can replace an unedited example from earlier releases. It skips custom configs and keeps registrations that
+already exist. Then run `ouija` to open the room.
+
+Use `ouija connect` for interactive setup of a single client. It finds the absolute path of the installed `ouija`, registers it as an MCP server named `ouija` using that CLI's own `mcp add` command, and puts the
 CLI in an agent's `command` in `agents.json` (replacing the placeholder; a `.bak` is kept and the write is atomic;
 other agents are not touched). It is idempotent: if `ouija` is already registered you choose replace or keep
 (`--yes` replaces). A command you wrote yourself is never overwritten without asking. Flags: `--client NAME`,
@@ -62,7 +66,8 @@ Commands run, as read from each CLI's `--help` (the test suite uses fake CLIs, n
 claude mcp add -s user ouija [-e OUIJA_ME=ID] -- /abs/path/ouija mcp
 codex mcp add ouija [--env OUIJA_ME=ID] -- /abs/path/ouija mcp
 opencode mcp add --global [--env OUIJA_ME=ID] ouija -- /abs/path/ouija mcp
-gemini mcp add -s user ouija /abs/path/ouija mcp        # with --as, a settings.json snippet is printed instead
+agy mcp add [--env OUIJA_ME=ID] ouija /abs/path/ouija mcp
+agy mcp list
 ```
 
 `ouija check` reports the room, who you are and where that comes from, and whether each window is alive; the MCP

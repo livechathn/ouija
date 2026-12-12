@@ -5,6 +5,7 @@ Only the entry named `ouija` is touched; nothing else in the client's settings.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -19,7 +20,16 @@ from . import config as cfgmod
 from .config import ConfigError, config_path
 
 ROOT = Path(__file__).resolve().parent.parent
-CLIENTS = ("claude", "codex", "opencode", "gemini")
+CLIENTS = ("claude", "codex", "opencode", "agy")
+EXAMPLE = ROOT / "examples" / "agents.json"
+
+# Canonical JSON hashes of the three shipped example configs. Ignore formatting,
+# while preserving any user change to a field, an alias, or the window order.
+STOCK_CONFIG_HASHES = {
+    "36cff42ff55bd40dd752f871a43a514eaaecfdfc5ad124a4eac530ecd4d0a2a1",  # first release
+    "91b1f656d2a8753eaec0c200e9bda88f4a489d90b693cf26ad7deea840e7ee9a",  # placeholder warnings
+    "d9753324cc0ffdcdc216e4c5b1ab4c03f1f41e4e1e470cbaf6e1acce5ffdc65e",  # DAE1–DAE4
+}
 
 
 # ---------------------------------------------------------------- helpers
@@ -48,11 +58,13 @@ def is_registered(client: str) -> Optional[bool]:
     rc, out = _run([client, "mcp", "list"])
     if rc != 0:
         return None
+    if client == "agy":
+        return bool(re.search(r"(?m)^\s*ouija[ \t]", out))
     return bool(re.search(r"(?m)^\W*ouija\b", out))
 
 
-def add_argv(client: str, path: str, me: str) -> Optional[List[str]]:
-    """The exact registration command, or None when we do not run it ourselves."""
+def add_argv(client: str, path: str, me: str) -> List[str]:
+    """The exact registration command for a supported client."""
     env = [f"OUIJA_ME={me}"] if me else []
     if client == "claude":
         return ["claude", "mcp", "add", "-s", "user", "ouija", *(["-e", env[0]] if env else []), "--", path, "mcp"]
@@ -60,22 +72,20 @@ def add_argv(client: str, path: str, me: str) -> Optional[List[str]]:
         return ["codex", "mcp", "add", "ouija", *(["--env", env[0]] if env else []), "--", path, "mcp"]
     if client == "opencode":
         return ["opencode", "mcp", "add", "--global", *(["--env", env[0]] if env else []), "ouija", "--", path, "mcp"]
-    if client == "gemini" and not env:
-        return ["gemini", "mcp", "add", "-s", "user", "ouija", path, "mcp"]
-    return None      # gemini with an env var: its -e option is variadic and we did not verify how to end it
+    if client == "agy":
+        flags = ["--env", env[0]] if env else []
+        command = [path, "mcp"]
+        separator = ["--"] if any(arg.startswith("-") for arg in command) else []
+        return ["agy", "mcp", "add", *flags, "ouija", *separator, *command]
+    raise ValueError(f"unsupported client: {client}")
 
 
 def remove_argv(client: str) -> Optional[List[str]]:
-    return {"claude": ["claude", "mcp", "remove", "ouija"], "codex": ["codex", "mcp", "remove", "ouija"],
-            "gemini": ["gemini", "mcp", "remove", "-s", "user", "ouija"]}.get(client)   # opencode has no remove
+    return None if client == "opencode" else [client, "mcp", "remove", "ouija"]
 
 
 def snippet(client: str, path: str, me: str) -> str:
-    env = {"OUIJA_ME": me} if me else {}
-    if client == "gemini":
-        d = {"mcpServers": {"ouija": {"command": path, "args": ["mcp"], **({"env": env} if env else {})}}}
-        return "add to the client's settings.json (check its docs for the exact file):\n" + json.dumps(d, indent=2)
-    return "Run: " + shlex.join(add_argv(client, path, me) or [])
+    return "Run: " + shlex.join(add_argv(client, path, me))
 
 
 # ---------------------------------------------------------------- config edit
@@ -87,7 +97,11 @@ def update_agent_command(path: Path, agent_id: str, command: str) -> None:
     if not hit:
         raise ConfigError(f"no agent '{agent_id}' in {path}")
     hit[0]["command"] = command
-    cfgmod.validate(data, path)                      # never write something we would refuse to load
+    write_config(path, data)
+
+
+def write_config(path: Path, data: dict) -> None:
+    cfgmod.validate(data, path)
     bak = path.with_name(path.name + ".bak")
     shutil.copyfile(str(path), str(bak))
     tmp = path.with_name(path.name + ".tmp")
@@ -120,22 +134,74 @@ PIN_NOTE = ("By default ouija learns who an agent is from the tmux window its cl
             "as the pinned agent.")
 
 
+def auto_connect(path: Path, dry_run: bool) -> int:
+    raw = path.read_text(encoding="utf-8")
+    canonical = json.dumps(json.loads(raw), sort_keys=True, separators=(",", ":")).encode("utf-8")
+    if hashlib.sha256(canonical).hexdigest() not in STOCK_CONFIG_HASHES:
+        print(f"kept your existing config at {path}; run `ouija` to start the room")
+        return 0
+
+    clients = detect()
+    if not clients:
+        print("ouija: no supported agent CLI found on PATH (claude, codex, opencode, agy). "
+              "Install one and run `ouija connect --auto` again.", file=sys.stderr)
+        return 1
+
+    data = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+    data["agents"] = data["agents"][:len(clients)]
+    path_to_ouija = ouija_exe()
+    for client, agent in zip(clients, data["agents"]):
+        agent["command"] = shlex.quote(shutil.which(client))
+        if dry_run:
+            print(f"dry run, would connect {agent['id']} to {client}")
+            continue
+        if is_registered(client) is not True and not register(client, path_to_ouija, ""):
+            return 1
+        print(f"{agent['id']} will run {client}")
+    if dry_run:
+        return 0
+    if path.read_text(encoding="utf-8") != raw:
+        print(f"ouija: {path} changed during setup; kept your config", file=sys.stderr)
+        return 1
+    write_config(path, data)
+    print("Run `ouija` to start your room.")
+    return 0
+
+
+def register(client: str, executable: str, me: str) -> bool:
+    argv = add_argv(client, executable, me)
+    rc, out = _run(argv)
+    if rc != 0:
+        print(f"registration failed ({shlex.join(argv)}):\n{out}", file=sys.stderr)
+        return False
+    if client == "agy" and is_registered(client) is not True:
+        print("could not verify the ouija entry with `agy mcp list`", file=sys.stderr)
+        return False
+    print(f"registered ouija in {client}" + (f" with OUIJA_ME={me}" if me else " (identity from the tmux window)"))
+    return True
+
+
 def run(args) -> int:
+    if args.auto and (args.client or args.agent or args.as_):
+        print("ouija: --auto cannot be combined with --client, --agent, or --as", file=sys.stderr)
+        return 2
     q = Asker(args.yes)
     path = config_path()
     if not path.exists():                            # first run: start from the example config
-        ex = ROOT / "examples" / "agents.json"
-        if not ex.exists():
+        if not EXAMPLE.exists():
             print(f"ouija: no config at {path} and no example to copy", file=sys.stderr)
             return 1
         path.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(str(ex), str(path))
+        shutil.copyfile(str(EXAMPLE), str(path))
         print(f"created {path} from the example config")
     try:
         cfg = cfgmod.load(path)
     except ConfigError as e:
         print(f"ouija: {e}", file=sys.stderr)
         return 1
+
+    if args.auto:
+        return auto_connect(path, args.dry_run)
 
     found = detect()
     client = args.client
@@ -198,17 +264,10 @@ def run(args) -> int:
     elif reg is None:
         print(f"note: could not tell whether ouija is already registered in {client}; adding anyway.")
     if not skip_add:
-        argv = add_argv(client, exe, me)
-        if argv is None:
-            print("I will not run this one for you (unverified option handling). " + snippet(client, exe, me))
-        elif args.dry_run:
-            print("dry run, would run: " + shlex.join(argv))
-        else:
-            rc, out = _run(argv)
-            if rc != 0:
-                print(f"registration failed ({shlex.join(argv)}):\n{out}", file=sys.stderr)
-                return 1
-            print(f"registered ouija in {client}" + (f" with OUIJA_ME={me}" if me else " (identity from the tmux window)"))
+        if args.dry_run:
+            print("dry run, would run: " + shlex.join(add_argv(client, exe, me)))
+        elif not register(client, exe, me):
+            return 1
 
     # 2. launch command in agents.json
     if agent_id:

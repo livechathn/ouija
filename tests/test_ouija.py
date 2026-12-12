@@ -227,6 +227,31 @@ class BusTests(Base):
         self.assertTrue(out[4]["result"]["isError"])
 
 
+class McpProtocolTests(unittest.TestCase):
+    def test_stdio_replies_to_requests_and_skips_notifications(self):
+        requests = [
+            {"id": "init", "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+            {"method": "notifications/initialized"},
+            {"method": "ping"},
+            {"id": 0, "method": "ping"},
+            {"id": "unknown", "method": "resources/list"},
+            {"id": "unhandled-notification", "method": "notifications/unknown"},
+            {"id": "bad", "method": "initialize", "params": ["invalid"]},
+            {"id": "tools", "method": "tools/list"},
+        ]
+        result = subprocess.run([sys.executable, str(ROOT / "bin" / "ouija"), "mcp"],
+                                input="".join(json.dumps({"jsonrpc": "2.0", **r}) + "\n" for r in requests),
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        replies = [json.loads(line) for line in result.stdout.splitlines()]
+        self.assertEqual([reply["id"] for reply in replies],
+                         [r["id"] for r in requests if "id" in r])
+        self.assertEqual(replies[0]["result"]["protocolVersion"], "2025-06-18")
+        self.assertEqual(replies[1]["result"], {})
+        self.assertEqual([reply["error"]["code"] for reply in replies[2:5]], [-32601, -32601, -32603])
+        self.assertIn("tools", replies[-1]["result"])
+
+
 @unittest.skipUnless(HAVE_TMUX, "tmux not installed")
 class LauncherTests(Base):
     def run_cli(self, *args):

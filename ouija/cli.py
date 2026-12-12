@@ -10,7 +10,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from . import __version__, session, tmuxio
+from . import __version__, connect, session, tmuxio
 from .config import Config, ConfigError, config_path, load, placeholder_agents, state_dir
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -68,7 +68,6 @@ def cmd_last(args) -> int:
 
 
 def cmd_connect(args) -> int:
-    from . import connect
     return connect.run(args)
 
 
@@ -216,7 +215,6 @@ def cmd_doctor(args) -> int:
             print(f"[info] session '{cfg.session}': not running. " + diag.explain(st, cfg.session))
         for a in placeholder_agents(cfg):
             print(f"[warn] agent '{a.id}' still has a placeholder launch command (run `ouija connect`)")
-    from . import connect
     found = connect.detect()
     print("[info] agent CLIs on PATH: " + (", ".join(found) if found else "none found")
           + ("  -> `ouija connect` registers ouija in one of them" if found else ""))
@@ -227,6 +225,9 @@ Examples only; check each tool's own documentation, formats change.
 
 Claude Code:
   claude mcp add ouija -- {exe} mcp
+
+Antigravity CLI:
+  agy mcp add ouija {exe} mcp
 
 opencode (opencode.json):
   {{"mcp": {{"ouija": {{"type": "local", "command": ["{exe}", "mcp"], "enabled": true}}}}}}
@@ -350,7 +351,8 @@ def main(argv=None) -> int:
     la.add_argument("-n", type=int, default=0, help="only the last N lines")
     la.set_defaults(fn=cmd_last)
     cn = sub.add_parser("connect", help="register ouija as an MCP server in an agent CLI and set its launch command")
-    cn.add_argument("--client", choices=["claude", "codex", "opencode", "gemini"])
+    cn.add_argument("--auto", action="store_true", help="connect all detected CLIs using an unedited example config")
+    cn.add_argument("--client", choices=connect.CLIENTS)
     cn.add_argument("--as", dest="as_", metavar="AGENT_ID", help="pin OUIJA_ME for this registration (default: identity comes from the tmux window)")
     cn.add_argument("--agent", metavar="AGENT_ID", help="which agent window runs this client (default: same as --as, else asked)")
     cn.add_argument("--yes", "-y", action="store_true", help="accept defaults (replaces an existing ouija registration)")
