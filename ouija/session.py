@@ -13,6 +13,7 @@ import shlex
 import shutil
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -87,15 +88,16 @@ def _snapshot_items(cfg: Config, snap: dict, say: Callable[[str], None]) -> Tupl
     return items, active
 
 
-def _make(cfg: Config, items: List[dict], active: Optional[str]) -> Dict[str, str]:
+def _make(cfg: Config, items: List[dict], active: Optional[str], *, existing: bool = False) -> Dict[str, str]:
     ids: Dict[str, str] = {}
     for i, it in enumerate(items):
         cmd = window_command(cfg, it["me"], it["cmd"], it["py"])
         fmt = ["-P", "-F", "#{window_id}"]
-        if i == 0:
+        if i == 0 and not existing:
             rc, out = tmuxio.run("new-session", "-d", "-s", cfg.session, "-n", it["name"], "-c", it["cwd"], *fmt, cmd)
         else:
-            rc, out = tmuxio.run("new-window", "-t", "=" + cfg.session + ":", "-n", it["name"], "-c", it["cwd"], *fmt, cmd)
+            flags = ["-d"] if existing else []
+            rc, out = tmuxio.run("new-window", *flags, "-t", "=" + cfg.session + ":", "-n", it["name"], "-c", it["cwd"], *fmt, cmd)
         if rc != 0:
             raise RuntimeError(f"tmux failed creating window '{it['name']}': {out}")
         wid = out.strip().splitlines()[-1]
@@ -183,34 +185,42 @@ def validate_snapshot(cfg: Config, d: object) -> Optional[str]:
             return "bad pane entry"
         if not isinstance(w.get("layout", ""), str):
             return "bad layout"
+    if not any(w["name"] == cfg.human_window for w in wins):
+        return f"no human room window '{cfg.human_window}'"
     return None
 
 
-def save(cfg: Config) -> str:
-    """Write the snapshot of the live session. Never replaces a good snapshot with an empty one."""
-    snap = capture(cfg)
-    if not snap or not snap["windows"]:
-        return "nothing to save (no live session); previous snapshot kept"
-    snap["saved_at"] = time.strftime("%Y-%m-%dT%H:%M:%S")
-    path = snap_path()
-    lock = None
-    if fcntl:
-        lock = open(str(state_dir() / "layout.lock"), "w")
+@contextmanager
+def _lock(name: str):
+    if fcntl is None:
+        yield
+        return
+    with (state_dir() / name).open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-    try:
+        yield
+
+
+def save(cfg: Config) -> str:
+    """Write the live layout only when it includes the configured human room."""
+    with _lock("layout.lock"):
+        snap = capture(cfg)
+        if not snap or not snap["windows"]:
+            return "nothing to save (no live session); previous snapshot kept"
+        reason = validate_snapshot(cfg, snap)
+        if reason is not None:
+            return f"nothing to save ({reason}); previous snapshot kept"
+        snap["saved_at"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+        path = snap_path()
         old = _read(path)
         if _same(old, snap):
             return "layout unchanged"
-        if old and old.get("version") == VERSION and old.get("windows"):   # only a well-formed file becomes the .bak
+        if validate_snapshot(cfg, old) is None:
             shutil.copyfile(str(path), str(_bak_path()))
             os.chmod(str(_bak_path()), 0o600)
         _write_private(path, json.dumps(snap, indent=1))
         if cfg.last_lines:
             save_tails(cfg, snap)
-    finally:
-        if lock:
-            lock.close()
-    return f"saved layout: {len(snap['windows'])} window(s)"
+        return f"saved layout: {len(snap['windows'])} window(s)"
 
 
 def _last_dir() -> Path:
@@ -297,9 +307,23 @@ def clear_hooks(cfg: Config) -> None:
 
 # ---------------------------------------------------------------- ensure
 def ensure(cfg: Config, say: Callable[[str], None] = print) -> str:
-    """Make sure the session is alive: 'existing', 'restored' or 'created'. Never duplicates windows."""
+    """Make sure the session is alive: 'existing', 'restored' or 'created'."""
+    with _lock("session.lock"):
+        return _ensure(cfg, say)
+
+
+def _ensure(cfg: Config, say: Callable[[str], None]) -> str:
     if tmuxio.has_session(cfg.session):
+        windows = tmuxio.list_windows(cfg.session)
+        if windows is None:
+            raise RuntimeError(f"could not read windows in tmux session '{cfg.session}'")
+        missing = [item for item in _config_items(cfg) if item["name"] not in windows]
+        if missing:
+            added = _make(cfg, missing, None, existing=True)
+            say(f"repaired session '{cfg.session}': added " + ", ".join(added))
         set_hooks(cfg)
+        if missing:
+            save(cfg)
         return "existing"
     snap, notes = load(cfg)
     for n in notes:

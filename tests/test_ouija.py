@@ -373,6 +373,65 @@ class SnapshotTests(Base):
         self.assertIn("is running", r.stdout)
         self.assertEqual(len(tmuxio.run("list-windows", "-t", "=room", "-F", "#{window_id}")[1].splitlines()), n)
 
+    def test_up_repairs_shell_only_session_in_place(self):
+        rc, output = tmuxio.run("new-session", "-d", "-s", "room", "-n", "shell", "cat")
+        self.assertEqual(rc, 0, output)
+        shell = self.pane("shell")
+
+        result = self.cli("up", "--no-attach")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("repaired session 'room': added hroom, agent-a, agent-b", result.stdout)
+        self.assertEqual(self.windows(), ["agent-a", "agent-b", "hroom", "shell"])
+        self.assertEqual(self.pane("shell"), shell)
+        self.assertIn("hroom", [w["name"] for w in self.snap()["windows"] if w["active"]])
+
+        result = self.cli("up", "--no-attach")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("repaired", result.stdout)
+        self.assertEqual(self.windows(), ["agent-a", "agent-b", "hroom", "shell"])
+
+    def test_up_adds_only_missing_agents_and_keeps_active_pane(self):
+        self.assertEqual(self.cli("up", "--no-attach").returncode, 0)
+        room = self.pane("hroom")
+        survivor = self.pane("agent-a")
+        old = self.pane("agent-b")
+        self.assertEqual(tmuxio.run("kill-pane", "-t", old)[0], 0)
+        self.assertEqual(tmuxio.run("select-window", "-t", survivor)[0], 0)
+
+        result = self.cli("up", "--no-attach")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("repaired session 'room': added agent-b", result.stdout)
+        self.assertEqual(self.pane("hroom"), room)
+        self.assertEqual(self.pane("agent-a"), survivor)
+        self.assertNotEqual(self.pane("agent-b"), old)
+        self.assertIn("agent-a", [w["name"] for w in self.snap()["windows"] if w["active"]])
+
+    def test_down_keeps_good_snapshot_when_live_session_has_no_room(self):
+        self.assertEqual(self.cli("up", "--no-attach").returncode, 0)
+        good = session.snap_path().read_bytes()
+        self.kill_server()
+        rc, output = tmuxio.run("new-session", "-d", "-s", "room", "-n", "shell", "cat")
+        self.assertEqual(rc, 0, output)
+
+        result = self.cli("down")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("no human room window 'hroom'", result.stdout)
+        self.assertEqual(session.snap_path().read_bytes(), good)
+        self.assertEqual(self.windows(), [])
+
+    def test_legacy_roomless_snapshot_falls_back_to_config(self):
+        rc, output = tmuxio.run("new-session", "-d", "-s", "room", "-n", "shell", "cat")
+        self.assertEqual(rc, 0, output)
+        snapshot = session.snap_path()
+        snapshot.write_text(json.dumps(session.capture(config.load())))
+        self.kill_server()
+
+        result = self.cli("up", "--no-attach")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("ignoring layout.json: no human room window 'hroom'", result.stdout)
+        self.assertEqual(self.windows(), ["agent-a", "agent-b", "hroom"])
+        self.assertFalse(snapshot.with_name("layout.json.bak").exists())
+
     def test_missing_cwd_falls_back_to_home(self):
         self.cli("up", "--no-attach")
         tmuxio.run("new-window", "-t", "=room:", "-n", "gone", "-c", self.dir_a)

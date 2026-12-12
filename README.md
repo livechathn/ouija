@@ -80,16 +80,18 @@ The example config's commands contain the word `PLACEHOLDER`; `ouija` warns at s
 
 `ouija` keeps a snapshot of your layout in `~/.local/state/ouija/layout.json` (mode 0600; the previous good one is
 `layout.json.bak`): window names and order, the active window, pane splits, and each pane's working directory.
-It is written atomically, and an empty or missing session never replaces a good snapshot. It is saved
+It is written atomically. A session missing its human room never replaces a good snapshot. It is saved
 automatically by tmux hooks that `ouija` installs on its session (client detached, window or pane created, closed,
 renamed, linked, selected), once a minute by the chat room, and by `ouija save`. `ouija down` saves first, then stops
 the session; `ouija down --forget` also deletes the snapshot.
 
+When `ouija up` finds a running session, it adds any missing configured room and agent windows in place.
+Existing panes and extra windows keep running. If it creates the human room, it selects it for attachment.
+
 On restore each window starts again in its saved directory, running the agent's `resume` command if you configured
 one (for example your CLI's "continue last session" flag), otherwise its normal `command`. Extra panes you split and
-windows you created come back as plain shells in their directories. Restore is idempotent (an existing session is
-never duplicated), a missing directory falls back to your home with a note, a snapshot for a different session name is
-refused, a corrupt snapshot falls back to `.bak` and then to the config, and it prints what it restored.
+windows you created come back as plain shells in their directories. A missing directory falls back to your home with a note. Snapshots for a different session or without the
+configured human room are skipped. Ouija tries `.bak` and then the config if the latest snapshot is unusable.
 
 What restore does not do: it never types anything into a pane and never replays scrollback. Running programs are
 restarted, not revived; a CLI only gets its conversation back if its own resume command does that.
