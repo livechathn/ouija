@@ -67,8 +67,8 @@ class ConfigTests(Base):
 
     def test_valid_example_config(self):
         cfg = config.load(ROOT / "examples" / "agents.json")
-        self.assertEqual([a.id for a in cfg.agents], ["dae1", "dae2", "dae3", "dae4"])
-        self.assertEqual(cfg.resolve("A")[1].id, "dae1")      # alias, case-insensitive
+        self.assertEqual([a.id for a in cfg.agents], ["agent-%d" % i for i in range(1, 10)])
+        self.assertEqual(cfg.resolve("A1")[1].id, "agent-1")      # alias, case-insensitive
         self.assertEqual(cfg.resolve("human")[0], "human")
 
     def test_rejections(self):
@@ -107,11 +107,11 @@ class SanitizeTests(unittest.TestCase):
 
     def test_mention_parsing(self):
         cfg = config.load(ROOT / "examples" / "agents.json")
-        self.assertEqual(chat.parse(cfg, "@a hi there"), (["dae1"], "@a hi there"))
-        t, text = chat.parse(cfg, "@a @DAE2 hi")
-        self.assertEqual(t, ["dae1", "dae2"])
-        self.assertEqual(chat.parse(cfg, "@all go")[0], ["dae1", "dae2", "dae3", "dae4"])
-        self.assertEqual(chat.parse(cfg, "@a")[1], "")
+        self.assertEqual(chat.parse(cfg, "@a1 hi there"), (["agent-1"], "@a1 hi there"))
+        t, text = chat.parse(cfg, "@a1 @agent-2 hi")
+        self.assertEqual(t, ["agent-1", "agent-2"])
+        self.assertEqual(chat.parse(cfg, "@all go")[0], ["agent-%d" % i for i in range(1, 10)])
+        self.assertEqual(chat.parse(cfg, "@a1")[1], "")
         self.assertEqual(chat.parse(cfg, "no mention")[0], [])
         self.assertEqual(chat.parse(cfg, "mail me at x@nobody.org")[0], [])
 
@@ -292,7 +292,7 @@ class LauncherTests(Base):
                 time.sleep(0.1)
 
         frame = pane_contains(human, "you ▸")
-        self.assertIn("DAE1", "\n".join(frame.splitlines()[:4]))
+        self.assertIn("DAE1", "\n".join(frame.splitlines()[:8]))
         self.assertEqual(tmuxio.paste(human, "@DAE1 first line\nsecond line")[0], 0)
         pane_contains(human, "you ▸ @DAE1 first line second line")
         self.assertNotIn("second line", tmuxio.pane_text(agent)[1])
@@ -653,13 +653,119 @@ class DiagnosticsTests(Base):
 
     def test_placeholder_warning_and_example(self):
         ex = json.loads((ROOT / "examples" / "agents.json").read_text())
-        self.assertEqual(sum("PLACEHOLDER" in a["command"] for a in ex["agents"]), 3)
+        self.assertEqual(sum("PLACEHOLDER" in a["command"] for a in ex["agents"]), 9)
         Path(os.environ["OUIJA_CONFIG"]).write_text((ROOT / "examples" / "agents.json").read_text())
         r = subprocess.run([sys.executable, str(ROOT / "bin" / "ouija"), "up", "--no-attach"], capture_output=True,
                            text=True, env=os.environ.copy(), timeout=60)
-        self.assertIn("agent 'dae1' still has a placeholder", r.stdout)
+        self.assertIn("agent 'agent-1' still has a placeholder", r.stdout)
         self.assertIn("ouija connect", r.stdout)
         self.assertTrue(config.placeholder_agents(config.load()))
+
+
+@unittest.skipUnless(HAVE_TMUX, "tmux not installed")
+class LayoutTests(Base):
+    def build(self, base_index=None, **over):
+        data = make_config(os.environ["OUIJA_CONFIG"], **over)
+        if base_index is not None:           # a user whose tmux.conf says base-index 1
+            tmuxio.run("start-server")
+            tmuxio.run("set-option", "-g", "base-index", str(base_index))
+        cfg = config.load()
+        session.ensure(cfg, lambda m: None)
+        return cfg, data
+
+    def panes(self):
+        rc, out = tmuxio.run("list-panes", "-s", "-t", "=room", "-F",
+                             "#{window_index}\t#{window_name}\t#{pane_id}\t#{@ouija_me}")
+        self.assertEqual(rc, 0, out)
+        return [l.split("\t") for l in out.splitlines()]
+
+    def test_example_is_human_plus_nine(self):
+        shutil.copy(ROOT / "examples" / "agents.json", os.environ["OUIJA_CONFIG"])
+        cfg = config.load()
+        self.assertEqual(len(cfg.agents), 9)
+        session.ensure(cfg, lambda m: None)
+        rc, out = tmuxio.run("list-windows", "-t", "=" + cfg.session, "-F", "#{window_index}:#{window_name}")
+        self.assertEqual(out.splitlines(), ["0:room"] + [f"{i}:agent-{i}" for i in range(1, 10)])
+
+    def test_window_zero_with_base_index_one(self):
+        self.build(base_index=1)
+        rc, out = tmuxio.run("list-windows", "-t", "=room", "-F", "#{window_index}:#{window_name}")
+        self.assertEqual(out.splitlines(), ["0:hroom", "1:agent-a", "2:agent-b"])
+
+    def test_window_zero_with_base_index_one_and_defaults_off(self):
+        self.build(base_index=1, tmux_defaults=False)
+        rc, out = tmuxio.run("list-windows", "-t", "=room", "-F", "#{window_index}:#{window_name}")
+        self.assertEqual(out.splitlines(), ["0:hroom", "1:agent-a", "2:agent-b"])
+
+    def test_pane_option_border_and_env_incl_splits(self):
+        cfg, _ = self.build()
+        tmuxio.run("split-window", "-d", "-t", "=room:agent-a", "cat")      # a user split is not tagged; ours are
+        snap = session.capture(cfg)
+        for w in snap["windows"]:
+            if w["name"] == "agent-b":
+                w["panes"].append({"cwd": str(Path.home())})
+                w["layout"] = ""
+        session.save(cfg)
+        tmuxio.run("kill-server")
+        d = json.loads(session.snap_path().read_text())
+        for w in d["windows"]:
+            if w["name"] == "agent-b":
+                w["panes"].append({"cwd": str(Path.home())})
+        session.snap_path().write_text(json.dumps(d))
+        session.ensure(config.load(), lambda m: None)
+        time.sleep(0.8)
+        rows = [r for r in self.panes() if r[1] == "agent-b"]
+        self.assertEqual(len(rows), 2)
+        for _, _, pane, me in rows:
+            self.assertEqual(me, "agent-b")
+            tmuxio.run("send-keys", "-t", pane, "echo ME=$OUIJA_ME/$OUIJA_SESSION/$(basename $OUIJA_CONFIG)", "Enter")
+        time.sleep(0.8)
+        for _, _, pane, _ in rows:
+            self.assertIn("ME=agent-b/room/agents.json", tmuxio.pane_text(pane)[1])
+        self.assertIn(("0", "hroom", "human"), [(r[0], r[1], r[3]) for r in self.panes()])
+        rc, out = tmuxio.run("show-options", "-w", "-v", "-t", "=room:agent-b", "pane-border-status")
+        self.assertEqual(out, "top")
+        rc, out = tmuxio.run("show-options", "-w", "-v", "-t", "=room:agent-b", "pane-border-format")
+        self.assertIn("@ouija_me", out)
+
+    def test_repair_keeps_indices_and_removes_leftover_placeholder(self):
+        cfg, _ = self.build(base_index=1)
+        tmuxio.run("new-window", "-d", "-t", "=room:", "-n", "ouija-init", "sleep 600")
+        tmuxio.run("kill-window", "-t", "=room:agent-a")
+        session.ensure(cfg, lambda m: None)
+        rc, out = tmuxio.run("list-windows", "-t", "=room", "-F", "#{window_index}:#{window_name}")
+        self.assertEqual(out.splitlines(), ["0:hroom", "1:agent-a", "2:agent-b"])
+        # an index taken by a user window: the missing agent is appended instead of failing
+        tmuxio.run("kill-window", "-t", "=room:agent-b")
+        tmuxio.run("new-window", "-d", "-t", "=room:2", "-n", "mine", "cat")
+        session.ensure(cfg, lambda m: None)
+        names = [l.split(":")[1] for l in tmuxio.run("list-windows", "-t", "=room", "-F", "#{window_index}:#{window_name}")[1].splitlines()]
+        self.assertEqual(sorted(names), ["agent-a", "agent-b", "hroom", "mine"])
+
+    def test_tmux_defaults_applied(self):
+        self.build()
+        v = lambda *a: tmuxio.run("show-options", *a)[1]  # noqa: E731
+        self.assertEqual(v("-v", "-t", "=room:", "mouse"), "on")
+        self.assertEqual(v("-v", "-t", "=room:", "history-limit"), "50000")
+        self.assertEqual(v("-sv", "escape-time"), "0")
+        for w in ("hroom", "agent-a", "agent-b"):
+            self.assertEqual(v("-wv", "-t", "=room:" + w, "mode-keys"), "vi")
+            _, hist = tmuxio.run("display-message", "-p", "-t", "=room:" + w, "#{history_limit}")
+            self.assertEqual(hist, "50000", w)      # window 0 too: options are set before any real pane exists
+        rc, out = tmuxio.run("list-windows", "-t", "=room", "-F", "#{window_name}")
+        self.assertNotIn("ouija-init", out)
+        if session.clipboard_command():
+            self.assertIn(session.clipboard_command().split()[0],
+                          "\n".join(l for l in tmuxio.run("list-keys", "-T", "copy-mode-vi")[1].splitlines() if "MouseDragEnd1Pane" in l))
+
+    def test_tmux_defaults_opt_out(self):
+        self.build(tmux_defaults=False)
+        self.assertNotEqual(tmuxio.run("show-options", "-v", "-t", "=room:", "mouse")[1], "on")   # session-local only
+        self.assertEqual(tmuxio.run("show-options", "-v", "-t", "=room:", "history-limit")[1], "")
+        self.assertNotEqual(tmuxio.run("show-options", "-wv", "-t", "=room:agent-a", "mode-keys")[1], "vi")
+        self.assertTrue(all(r[3] for r in self.panes()))                 # identity is not part of the opt-out
+        with self.assertRaises(config.ConfigError):
+            config.validate(dict(make_config(os.environ["OUIJA_CONFIG"]), tmux_defaults="no"))
 
 
 def diag_kind():

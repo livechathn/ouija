@@ -28,7 +28,12 @@ closed terminal) it rebuilds your windows from the last saved layout; if nothing
 config. `Ctrl-b d` detaches and everything keeps running. Other commands: `ouija doctor` (checks, install hints, MCP
 snippets), `ouija doctor --smoke` (build, deliver one message, save, kill, restore, on a throwaway tmux server).
 
-In window 0 (the human room, named `room` by default), type `@DAE1 hello` or `@all status?`.
+A fresh install builds window 0 = the human's room (default name `room`) plus nine agent windows, 1 to 9
+(`agent-1` ... `agent-9`, aliases `a1` ... `a9`, placeholder commands until you run `ouija connect`). Window 0 is
+always the room, even if your tmux has `base-index 1`: ouija passes explicit indices. Edit the config to use fewer
+or other agents.
+
+In the room window type `@agent-1 hello` or `@all status?`.
 The robot roster stays at the top while the conversation scrolls. Eight pixel-art portraits use five rows of half blocks, with names underneath.
 The header uses 256 colors or truecolor when `COLORTERM` is `truecolor` or `24bit`. On narrow or short
 terminals, or with `NO_COLOR` set, it shows single-line faces. Use the mouse wheel or PgUp/PgDn to read earlier
@@ -42,7 +47,7 @@ Subcommands: `up [--no-attach]` (what bare `ouija` does), `connect`, `check`, `c
 ## Connect an agent CLI
 
 Open a new terminal after installing, then run `ouija connect` (`--auto` also works). It detects `claude`, `codex`, `opencode`,
-and `agy` (Antigravity CLI) on your PATH, also looking in `~/.opencode/bin` for OpenCode. It registers Ouija in each, and gives each detected client a DAE window.
+and `agy` (Antigravity CLI) on your PATH, also looking in `~/.opencode/bin` for OpenCode. It registers Ouija in each, and gives each detected client an agent window.
 It can replace an unedited example from earlier releases. It skips custom configs and keeps registrations that
 already exist. If a registration fails, it continues with the others and lists what to retry.
 Then run `ouija` to open the room.
@@ -105,7 +110,7 @@ configured human room are skipped. Ouija tries `.bak` and then the config if the
 What restore does not do: it never types anything into a pane and never replays scrollback. Running programs are
 restarted, not revived; a CLI only gets its conversation back if its own resume command does that.
 Set `"last_lines": 200` in the config to also keep a plain-text copy of each window's last lines, written at each
-save and readable with `ouija last DAE1`. It is never injected anywhere. It may contain whatever was on screen,
+save and readable with `ouija last agent-1`. It is never injected anywhere. It may contain whatever was on screen,
 including secrets (files are 0600, directory 0700), so it is off by default.
 
 ## Configuration
@@ -119,8 +124,8 @@ The installer copies `examples/agents.json` there only if no config exists.
   "human": "human",
   "human_window": "room",
   "agents": [
-    {"id": "DAE1", "window": "DAE1", "aliases": ["a"], "cwd": "~", "command": "claude"},
-    {"id": "DAE2", "window": "DAE2", "command": ""}
+    {"id": "agent-1", "window": "agent-1", "aliases": ["a1"], "cwd": "~", "command": "claude"},
+    {"id": "shell",   "window": "shell",   "command": ""}
   ]
 }
 ```
@@ -130,6 +135,7 @@ The installer copies `examples/agents.json` there only if no config exists.
 | `session` | tmux session name |
 | `human` | the human's name, used as the sender and as a `say` target |
 | `human_window` | window that runs the chat room |
+| `tmux_defaults` | optional, `true` (default): apply the tmux session settings below; `false` leaves tmux alone |
 | `last_lines` | optional, 0 (default) to 2000: keep this many trailing lines per window for `ouija last` |
 | `id` | agent id (lowercase letters, digits, `_`, `-`) |
 | `window` | tmux window name (defaults to `id`) |
@@ -142,8 +148,26 @@ The installer copies `examples/agents.json` there only if no config exists.
 Names must be unique across ids, aliases and the human's name; `all` is reserved. The config is re-read on every
 tool call, so edits to it apply without restarting agents (the window names must still exist in tmux).
 
-Each window gets `OUIJA_ME=<id>`, which is how an MCP server knows who is speaking. If `OUIJA_ME` is not set,
-the server falls back to the tmux window name of its pane.
+Every pane, including split panes and panes rebuilt by a restore, is launched with `OUIJA_ME=<id>`,
+`OUIJA_SESSION` and `OUIJA_CONFIG`, which is how an MCP server knows who is speaking. If `OUIJA_ME` is not set,
+the server falls back to the tmux window name of its pane. Each pane also carries a tmux pane option `@ouija_me`,
+and the windows of the session show it in a top pane border, so you can see which agent is which. (A pane you
+split by hand later is not tagged; start it through ouija or export `OUIJA_ME` yourself.)
+
+### tmux defaults
+
+When ouija creates or restores the session it sets, for that session only: `mouse on` (the wheel scrolls panes into
+copy mode), `history-limit 50000`, vi copy mode, and copy-to-clipboard on mouse drag (`pbcopy` on macOS, else
+`wl-copy`, `xclip` or `xsel` if installed; skipped silently if none). It never edits `~/.tmux.conf`. Caveats:
+
+- `history-limit` only affects panes created after it is set, so ouija creates the session with a short-lived
+  placeholder window, sets the options, builds the real windows (window 0 included), then removes the placeholder.
+  A session that already exists is left untouched.
+- tmux has no per-session form of `escape-time 0` and of the copy-mode mouse binding; those two are server-wide on
+  the tmux server that holds the session (a dedicated `OUIJA_SOCKET` server keeps them contained).
+- The pane-border identity labels are not part of the opt-out.
+
+Set `"tmux_defaults": false` in the config to skip all of the above.
 
 Environment: `OUIJA_CONFIG`, `OUIJA_STATE` (default `~/.local/state/ouija`, i.e. `$XDG_STATE_HOME/ouija`),
 `OUIJA_SESSION` (overrides the session name), `OUIJA_CONFIRM_TIMEOUT` (seconds, default 6),

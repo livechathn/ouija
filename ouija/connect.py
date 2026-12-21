@@ -29,6 +29,7 @@ STOCK_CONFIG_HASHES = {
     "36cff42ff55bd40dd752f871a43a514eaaecfdfc5ad124a4eac530ecd4d0a2a1",  # first release
     "91b1f656d2a8753eaec0c200e9bda88f4a489d90b693cf26ad7deea840e7ee9a",  # placeholder warnings
     "d9753324cc0ffdcdc216e4c5b1ab4c03f1f41e4e1e470cbaf6e1acce5ffdc65e",  # DAE1–DAE4
+    "19bd59dc227beac31cc29947570fddb80d1e63cd41e900dc6fa08ecde1e9e894",  # window 0 + agent-1..agent-9, tmux_defaults
 }
 
 

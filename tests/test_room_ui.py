@@ -13,7 +13,8 @@ ROOT = Path(__file__).resolve().parent.parent
 
 class RoomTests(unittest.TestCase):
     def setUp(self):
-        self.room = Room(config.load(ROOT / "examples/agents.json"))
+        self.room = Room(config.validate({"human": "human", "agents": [
+            {"id": f"DAE{i}", "aliases": ["a"] if i == 1 else []} for i in range(1, 5)]}))
         self.room.color = False
 
     def test_roster_and_input_fit_narrow_and_wide_terminals(self):

@@ -54,6 +54,7 @@ class Config:
     human_window: str
     agents: List[Agent]
     last_lines: int = 0
+    tmux_defaults: bool = True
     path: Optional[Path] = None
     _names: Dict[str, Tuple[str, Optional[Agent]]] = field(default_factory=dict, repr=False)
 
@@ -90,6 +91,9 @@ def validate(data: object, path: Optional[Path] = None) -> Config:
     last = data.get("last_lines", 0)
     if isinstance(last, bool) or not isinstance(last, int) or not 0 <= last <= 2000:
         raise ConfigError("config: 'last_lines' must be an integer from 0 to 2000")
+    tdef = data.get("tmux_defaults", True)
+    if not isinstance(tdef, bool):
+        raise ConfigError("config: 'tmux_defaults' must be true or false")
     raw = data.get("agents")
     if not isinstance(raw, list) or not raw:
         raise ConfigError("config: 'agents' must be a non-empty list")
@@ -127,7 +131,7 @@ def validate(data: object, path: Optional[Path] = None) -> Config:
         agents.append(agent)
     for a in agents:                      # window names also resolve, if they don't clash
         names.setdefault(a.window.lower(), ("agent", a))
-    return Config(session=session, human=human, human_window=hwin, agents=agents, last_lines=last, path=path, _names=names)
+    return Config(session=session, human=human, human_window=hwin, agents=agents, last_lines=last, tmux_defaults=tdef, path=path, _names=names)
 
 
 def load(path: Optional[Path] = None) -> Config:

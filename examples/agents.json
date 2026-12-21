@@ -2,34 +2,88 @@
   "session": "ouija",
   "human": "human",
   "human_window": "room",
+  "tmux_defaults": true,
   "agents": [
     {
-      "id": "DAE1",
-      "window": "DAE1",
-      "aliases": ["a"],
+      "id": "agent-1",
+      "window": "agent-1",
+      "aliases": [
+        "a1"
+      ],
       "cwd": "~",
       "command": "echo 'PLACEHOLDER: no agent CLI set for this window. Run: ouija connect'"
     },
     {
-      "id": "DAE2",
-      "window": "DAE2",
-      "aliases": ["b"],
+      "id": "agent-2",
+      "window": "agent-2",
+      "aliases": [
+        "a2"
+      ],
       "cwd": "~",
       "command": "echo 'PLACEHOLDER: no agent CLI set for this window. Run: ouija connect'"
     },
     {
-      "id": "DAE3",
-      "window": "DAE3",
-      "aliases": ["c"],
+      "id": "agent-3",
+      "window": "agent-3",
+      "aliases": [
+        "a3"
+      ],
       "cwd": "~",
-      "command": "echo 'PLACEHOLDER: no agent CLI set for this window. Run: ouija connect'",
-      "extra_enter": false
+      "command": "echo 'PLACEHOLDER: no agent CLI set for this window. Run: ouija connect'"
     },
     {
-      "id": "DAE4",
-      "window": "DAE4",
-      "aliases": [],
-      "command": ""
+      "id": "agent-4",
+      "window": "agent-4",
+      "aliases": [
+        "a4"
+      ],
+      "cwd": "~",
+      "command": "echo 'PLACEHOLDER: no agent CLI set for this window. Run: ouija connect'"
+    },
+    {
+      "id": "agent-5",
+      "window": "agent-5",
+      "aliases": [
+        "a5"
+      ],
+      "cwd": "~",
+      "command": "echo 'PLACEHOLDER: no agent CLI set for this window. Run: ouija connect'"
+    },
+    {
+      "id": "agent-6",
+      "window": "agent-6",
+      "aliases": [
+        "a6"
+      ],
+      "cwd": "~",
+      "command": "echo 'PLACEHOLDER: no agent CLI set for this window. Run: ouija connect'"
+    },
+    {
+      "id": "agent-7",
+      "window": "agent-7",
+      "aliases": [
+        "a7"
+      ],
+      "cwd": "~",
+      "command": "echo 'PLACEHOLDER: no agent CLI set for this window. Run: ouija connect'"
+    },
+    {
+      "id": "agent-8",
+      "window": "agent-8",
+      "aliases": [
+        "a8"
+      ],
+      "cwd": "~",
+      "command": "echo 'PLACEHOLDER: no agent CLI set for this window. Run: ouija connect'"
+    },
+    {
+      "id": "agent-9",
+      "window": "agent-9",
+      "aliases": [
+        "a9"
+      ],
+      "cwd": "~",
+      "command": "echo 'PLACEHOLDER: no agent CLI set for this window. Run: ouija connect'"
     }
   ]
 }

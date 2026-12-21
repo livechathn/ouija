@@ -54,9 +54,10 @@ def window_command(cfg: Config, me: str, command: str, pythonpath: bool = False)
 def _config_items(cfg: Config) -> List[dict]:
     home = str(Path.home())
     chat = shlex.join([sys.executable, "-m", "ouija", "chat"])
-    items = [{"name": cfg.human_window, "me": cfg.human, "cmd": chat, "py": True, "cwd": home, "splits": [], "layout": ""}]
-    for a in cfg.agents:
-        items.append({"name": a.window, "me": a.id, "cmd": a.command, "py": False,
+    items = [{"name": cfg.human_window, "me": cfg.human, "cmd": chat, "py": True, "cwd": home, "splits": [], "layout": "",
+              "index": 0}]
+    for n, a in enumerate(cfg.agents, 1):
+        items.append({"index": n, "name": a.window, "me": a.id, "cmd": a.command, "py": False,
                       "cwd": str(Path(a.cwd).expanduser()) if a.cwd else home, "splits": [], "layout": ""})
     return items
 
@@ -82,30 +83,107 @@ def _snapshot_items(cfg: Config, snap: dict, say: Callable[[str], None]) -> Tupl
         else:
             it = {"me": "", "cmd": "", "py": False}              # a window the user made: plain shell
         it.update(name=name, cwd=cwds[0], splits=cwds[1:], layout=w.get("layout", ""))
+        if isinstance(w.get("index"), int) and w["index"] >= 0:
+            it["index"] = w["index"]
         items.append(it)
         if w.get("active"):
             active = name
     return items, active
 
 
+HISTORY_LIMIT = "50000"
+BORDER_FORMAT = " #{?@ouija_me,#{@ouija_me},#{pane_title}} "
+
+
+def clipboard_command() -> Optional[str]:
+    """The command that puts stdin on the system clipboard, or None (then mouse-copy is left alone)."""
+    for exe, args in (("pbcopy", ""), ("wl-copy", ""), ("xclip", " -selection clipboard -i"), ("xsel", " --clipboard --input")):
+        if shutil.which(exe):
+            return exe + args
+    return None
+
+
+def _session_defaults(cfg: Config) -> None:
+    """Session-scoped options applied before any real window exists, so history-limit reaches every pane."""
+    t = "=" + cfg.session + ":"
+    tmuxio.run("set-option", "-t", t, "history-limit", HISTORY_LIMIT)
+    tmuxio.run("set-option", "-t", t, "mouse", "on")
+    # these two are server-wide in tmux and cannot be scoped to one session
+    tmuxio.run("set-option", "-s", "escape-time", "0")
+    clip = clipboard_command()
+    if clip:
+        tmuxio.run("bind-key", "-T", "copy-mode-vi", "MouseDragEnd1Pane", "send-keys", "-X", "copy-pipe-and-cancel", clip)
+
+
+def _window_options(cfg: Config, wid: str) -> None:
+    """Per-window options for this session's windows only; pane borders always show who each pane is."""
+    tmuxio.run("set-option", "-w", "-t", wid, "pane-border-status", "top")
+    tmuxio.run("set-option", "-w", "-t", wid, "pane-border-format", BORDER_FORMAT)
+    if cfg.tmux_defaults:
+        tmuxio.run("set-option", "-w", "-t", wid, "mode-keys", "vi")
+
+
+def _tag_pane(pane: str, me: str) -> None:
+    if me:
+        tmuxio.run("set-option", "-p", "-t", pane, "@ouija_me", me)
+
+
 def _make(cfg: Config, items: List[dict], active: Optional[str], *, existing: bool = False) -> Dict[str, str]:
+    """Create the session with explicit window indices (independent of the user's base-index).
+
+    existing=True adds missing windows to a live session (repair): no placeholder, and a window whose index is
+    taken by another window is appended instead."""
     ids: Dict[str, str] = {}
+    sess = "=" + cfg.session
+    tmp = None                                  # placeholder window, so session options exist before the real panes
+    used: set = set()
+    if existing:
+        rc, out = tmuxio.run("list-windows", "-t", sess + ":", "-F", "#{window_index}")
+        used = {int(x) for x in out.split() if x.isdigit()} if rc == 0 else set()
+    if cfg.tmux_defaults and not existing:
+        rc, out = tmuxio.run("new-session", "-d", "-s", cfg.session, "-n", "ouija-init", "-P", "-F",
+                             "#{window_id} #{window_index}", "sleep 600")
+        if rc != 0:
+            raise RuntimeError(f"tmux failed creating session '{cfg.session}': {out}")
+        tmp = out.strip().splitlines()[-1].split()
+        _session_defaults(cfg)
     for i, it in enumerate(items):
+        idx = it.get("index", i)
         cmd = window_command(cfg, it["me"], it["cmd"], it["py"])
-        fmt = ["-P", "-F", "#{window_id}"]
-        if i == 0 and not existing:
+        fmt = ["-P", "-F", "#{window_id} #{pane_id}"]
+        if tmp is None and i == 0 and not existing:
             rc, out = tmuxio.run("new-session", "-d", "-s", cfg.session, "-n", it["name"], "-c", it["cwd"], *fmt, cmd)
+            if rc == 0:
+                wid = out.strip().splitlines()[-1].split()[0]
+                tmuxio.run("move-window", "-s", wid, "-t", f"{sess}:{idx}")     # no-op if already there
         else:
+            kill = ["-k"] if tmp and str(idx) == tmp[1] else []
             flags = ["-d"] if existing else []
-            rc, out = tmuxio.run("new-window", *flags, "-t", "=" + cfg.session + ":", "-n", it["name"], "-c", it["cwd"], *fmt, cmd)
+            target = f"{sess}:" if existing and idx in used else f"{sess}:{idx}"
+            rc, out = tmuxio.run("new-window", *flags, *kill, "-t", target, "-n", it["name"], "-c", it["cwd"], *fmt, cmd)
         if rc != 0:
             raise RuntimeError(f"tmux failed creating window '{it['name']}': {out}")
-        wid = out.strip().splitlines()[-1]
+        wid, pane = out.strip().splitlines()[-1].split()[:2]
         ids[it["name"]] = wid
+        if existing:
+            used = {int(x) for x in tmuxio.run("list-windows", "-t", sess + ":", "-F", "#{window_index}")[1].split() if x.isdigit()}
+        _window_options(cfg, wid)
+        _tag_pane(pane, it["me"])
         for c in it["splits"]:
-            tmuxio.run("split-window", "-d", "-t", wid, "-c", c)
+            rc, out = tmuxio.run("split-window", "-d", "-t", wid, "-c", c, "-P", "-F", "#{pane_id}",
+                                 window_command(cfg, it["me"], "", False))
+            if rc == 0 and out.strip():
+                _tag_pane(out.strip().splitlines()[-1], it["me"])
         if it["splits"] and it["layout"]:
             tmuxio.run("select-layout", "-t", wid, it["layout"])
+    if existing:                                # a placeholder left behind by an interrupted build
+        rc, out = tmuxio.run("list-windows", "-t", sess + ":", "-F", "#{window_id}\t#{window_name}")
+        for line in out.splitlines() if rc == 0 else ():
+            wid_, _, name_ = line.partition("\t")
+            if name_ == "ouija-init" and len(out.splitlines()) > 1:
+                tmuxio.run("kill-window", "-t", wid_)
+    elif tmp and tmuxio.run("list-windows", "-t", sess + ":", "-F", "#{window_id}")[1].split().count(tmp[0]):
+        tmuxio.run("kill-window", "-t", tmp[0])
     target = ids.get(active or cfg.human_window)
     if target:
         tmuxio.run("select-window", "-t", target)
@@ -133,7 +211,7 @@ def capture(cfg: Config) -> Optional[dict]:
             n = int(idx)
         except ValueError:
             continue
-        w = wins.setdefault(n, {"name": name, "layout": layout, "panes": []})
+        w = wins.setdefault(n, {"name": name, "index": n, "layout": layout, "panes": []})
         w["panes"].append({"cwd": path})
         if wact == "1":
             active = name
