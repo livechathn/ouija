@@ -35,13 +35,13 @@ class RoomTests(unittest.TestCase):
             self.assertTrue(all(width(line) <= columns for _, line in lines))
         self.assertIn("│ you ▸ @DAE1 looking good", room.frame(80, 24))
 
-    def test_five_pixel_portraits_fit_standard_terminal(self):
+    def test_pixel_portraits_fit_standard_and_wide_terminals(self):
         cfg = config.load(ROOT / "examples" / "agents.json")
         with patch.dict(os.environ, {}, clear=True):
             room = Room(cfg)
         header = room.header(80, 20)
         self.assertEqual(len(header), 9)
-        self.assertRegex(header[-1], r"DAMON.*TURING.*FEYNMAN.*ADA.*MEDUSA")
+        self.assertRegex(header[-1], r"DAMON.*TURING.*FEYNMAN.*ADA.*MEDUSA.*\+2")
         self.assertNotIn("SHELL", "".join(header))
         self.assertTrue(any("▀" in row for row in header))
         self.assertTrue(any("▄" in row for row in header))
@@ -50,13 +50,15 @@ class RoomTests(unittest.TestCase):
         for line in header:
             self.assertLessEqual(width(re.sub(r"\x1b\[[0-9;]+m", "", line)), 80)
         self.assertNotIn("OUIJA", "".join(header))
-        wide = room.header(81, 20)
+        self.assertRegex(room.header(105, 20)[-1], r"MEDUSA.*LILITH.*IZEVEL")
+        self.assertNotIn("+", re.sub(r"\x1b\[[0-9;]*m", "", room.header(105, 20)[-1]))
+        wide = room.header(111, 20)
         self.assertIn("OUIJA", "".join(wide))
-        for lines, columns in ((header, 80), (wide, 81)):
+        for lines, columns in ((header, 80), (room.header(104, 20), 104), (wide, 111)):
             sizes = {width(re.sub(r"\x1b\[[0-9;]*m", "", line)) for line in lines}
             self.assertEqual(len(sizes), 1)
             self.assertLessEqual(sizes.pop(), columns)
-        self.assertEqual(len(room.header(74, 20)), 1)
+        self.assertEqual(len(room.header(62, 20)), 1)
         self.assertEqual(len(room.header(80, 12)), 1)
 
     def test_portraits_follow_agent_ids_and_preserve_custom_ids(self):
@@ -82,8 +84,8 @@ class RoomTests(unittest.TestCase):
     def test_pixel_art_has_distinct_silhouettes_and_palettes(self):
         sprites = [*portraits.SPIRITS.values(), portraits.FALLBACK]
         silhouettes = {tuple(re.sub(r"[0-9a-f]{6}", "######", row) for row in sprite.pixels) for sprite in sprites}
-        self.assertEqual(len(silhouettes), 6)
-        self.assertEqual(len({sprite.accent for sprite in sprites}), 6)
+        self.assertEqual(len(silhouettes), len(sprites))
+        self.assertEqual(len({sprite.accent for sprite in sprites}), len(sprites))
         for sprite in sprites:
             self.assertEqual(len(sprite.pixels), 16)
             for row in sprite.pixels:

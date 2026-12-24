@@ -219,7 +219,7 @@ class ConnectTests(unittest.TestCase):
         result = self.connect("--auto")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         agents = self.agents()
-        self.assertEqual(list(agents), ["damon", "turing", "feynman", "ada", "medusa"])
+        self.assertEqual(list(agents), ["damon", "turing", "feynman", "ada", "medusa", "lilith", "izevel"])
         self.assertEqual([agents[name]["command"] for name in ("damon", "turing", "feynman", "ada")],
                          [str(self.bin / name) for name in ("claude", "codex", "opencode", "agy")])
         self.assertTrue(config.is_placeholder(agents["medusa"]["command"]))
@@ -239,7 +239,7 @@ class ConnectTests(unittest.TestCase):
 
         result = self.connect()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(list(self.agents()), ["damon", "turing", "feynman", "ada", "medusa"])
+        self.assertEqual(list(self.agents()), ["damon", "turing", "feynman", "ada", "medusa", "lilith", "izevel"])
         self.assertTrue(config.is_placeholder(self.agents()["turing"]["command"]))
         self.assertEqual(self.agents()["damon"]["command"], str(self.bin / "agy"))
         self.assertEqual(json.loads(self.conf.with_suffix(".json.bak").read_text()), original)

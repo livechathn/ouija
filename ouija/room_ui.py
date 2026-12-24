@@ -107,19 +107,26 @@ class Room:
         tiles = [(fit(agent_id.upper(), 10), portrait) for agent_id, portrait in self.roster.items()]
         sizes = [max(portraits.PORTRAIT_WIDTH, width(name)) for name, _ in tiles]
         height = portraits.PORTRAIT_ROWS + 1
-        art_width = sum(sizes) + len(tiles)
+        shown = len(tiles)
+        # Too narrow for everyone: draw the ones that fit and count the rest, but never fewer than four.
+        while shown > min(4, len(tiles)) and sum(sizes[:shown]) + shown + 3 * (shown < len(tiles)) > columns:
+            shown -= 1
+        hidden = len(tiles) - shown
+        art_width = sum(sizes[:shown]) + shown + 3 * bool(hidden)
         if self.color and self.portrait_art and available_rows >= height + 4 and art_width <= columns:
             lines = [""] * height
             if art_width <= remaining:          # the board joins them when there is room for it
                 board = ("", prefix, " ☾  ☼ ", "", "  /\\  ", " /  \\ ", " \\__/ ", "  ·   ", "")
                 lines = [self.paint(fit(line, width(prefix)) + " " * (width(prefix) - width(line)), "38;5;180")
                          for line in board]
-            for (name, portrait), size in zip(tiles, sizes):
+            for (name, portrait), size in zip(tiles[:shown], sizes):
                 parts = (*self.portrait_art[portrait], self.paint(name, f"1;38;5;{portrait.accent}"))
                 part_widths = [portraits.PORTRAIT_WIDTH] * portraits.PORTRAIT_ROWS + [width(name)]
                 for row, (part, part_width) in enumerate(zip(parts, part_widths)):
                     padding = size - part_width
                     lines[row] += " " * (1 + padding // 2) + part + " " * (padding - padding // 2)
+            if hidden:
+                lines = [line + "   " for line in lines[:-1]] + [lines[-1] + fit(f" +{hidden}", 3)]
             return lines
         # Compact faces preserve room for messages on small terminals and without color.
         compact = sum(width(name) + width(portrait.face) + 2 for name, portrait in tiles) > remaining

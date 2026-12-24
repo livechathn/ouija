@@ -28,14 +28,15 @@ closed terminal) it rebuilds your windows from the last saved layout; if nothing
 config. `Ctrl-b d` detaches and everything keeps running. Other commands: `ouija doctor` (checks, install hints, MCP
 snippets), `ouija doctor --smoke` (build, deliver one message, save, kill, restore, on a throwaway tmux server).
 
-A fresh install gives you ten windows. Window 0 is the room. Windows 1–5 are Damon, Turing, Feynman,
-Ada Lovelace and Medusa from Greek myth, in that order. Use `ouija connect` to fill their placeholder
-commands with the CLIs you have installed. Windows 6–9 open as plain shells in your home directory.
+A fresh install gives you ten windows. Window 0 is the room. Windows 1–7 are Damon, Turing, Feynman,
+Ada Lovelace, Medusa, Lilith and Izevel, in that order. Use `ouija connect` to fill their placeholder
+commands with the CLIs you have installed. Windows 8 and 9 open as plain shells in your home directory.
 Ouija passes explicit indices even if your tmux has `base-index 1`.
 
-In the room, type `@damon hello` or `@all status?`. The header keeps the five spirit portraits above the
+In the room, type `@damon hello` or `@all status?`. The header keeps the seven spirit portraits above the
 conversation. Custom agent IDs get a hooded portrait. The eight rows of half blocks use 256 colors or
-truecolor when `COLORTERM` is `truecolor` or `24bit`. Five portraits fit in 75 columns; from 81 the board joins them.
+truecolor when `COLORTERM` is `truecolor` or `24bit`. All seven portraits fit in 105 columns; from 111 the board joins them, and
+narrower windows draw as many as fit and count the rest (`+2`).
 Narrow or short terminals, or terminals with `NO_COLOR` set, get a one-line roster. Use the mouse wheel or PgUp/PgDn to read earlier messages.
 The `↓ N new` indicator counts messages that arrive while you're scrolled up.
 Use ↑/↓ to recall sent lines or return to your draft. Multiline paste stays in the input box until you
@@ -127,7 +128,7 @@ The installer copies `examples/agents.json` there only if no config exists.
     {"id": "damon", "window": "damon", "aliases": ["a1"], "cwd": "~", "command": "claude"}
   ],
   "shells": [
-    {"window": "shell-6", "cwd": "~", "command": ""}
+    {"window": "shell-8", "cwd": "~", "command": ""}
   ]
 }
 ```

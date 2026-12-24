@@ -48,19 +48,27 @@
       ],
       "cwd": "~",
       "command": "echo 'PLACEHOLDER: no agent CLI set for this window. Run: ouija connect'"
+    },
+    {
+      "id": "lilith",
+      "window": "lilith",
+      "aliases": [
+        "a6"
+      ],
+      "cwd": "~",
+      "command": "echo 'PLACEHOLDER: no agent CLI set for this window. Run: ouija connect'"
+    },
+    {
+      "id": "izevel",
+      "window": "izevel",
+      "aliases": [
+        "a7"
+      ],
+      "cwd": "~",
+      "command": "echo 'PLACEHOLDER: no agent CLI set for this window. Run: ouija connect'"
     }
   ],
   "shells": [
-    {
-      "window": "shell-6",
-      "cwd": "~",
-      "command": ""
-    },
-    {
-      "window": "shell-7",
-      "cwd": "~",
-      "command": ""
-    },
     {
       "window": "shell-8",
       "cwd": "~",
