@@ -107,10 +107,13 @@ class Room:
         tiles = [(fit(agent_id.upper(), 10), portrait) for agent_id, portrait in self.roster.items()]
         sizes = [max(portraits.PORTRAIT_WIDTH, width(name)) for name, _ in tiles]
         height = portraits.PORTRAIT_ROWS + 1
-        if (self.color and self.portrait_art and available_rows >= height + 4
-                and sum(sizes) + len(tiles) <= remaining):
-            board = (prefix, " ☾  ☼ ", "  /\\  ", " /  \\ ", " \\__/ ", "  ·   ")
-            lines = [self.paint(line, "38;5;180") for line in board]
+        art_width = sum(sizes) + len(tiles)
+        if self.color and self.portrait_art and available_rows >= height + 4 and art_width <= columns:
+            lines = [""] * height
+            if art_width <= remaining:          # the board joins them when there is room for it
+                board = ("", prefix, " ☾  ☼ ", "", "  /\\  ", " /  \\ ", " \\__/ ", "  ·   ", "")
+                lines = [self.paint(fit(line, width(prefix)) + " " * (width(prefix) - width(line)), "38;5;180")
+                         for line in board]
             for (name, portrait), size in zip(tiles, sizes):
                 parts = (*self.portrait_art[portrait], self.paint(name, f"1;38;5;{portrait.accent}"))
                 part_widths = [portraits.PORTRAIT_WIDTH] * portraits.PORTRAIT_ROWS + [width(name)]

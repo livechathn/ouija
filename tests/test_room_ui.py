@@ -40,18 +40,24 @@ class RoomTests(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True):
             room = Room(cfg)
         header = room.header(80, 20)
-        self.assertEqual(len(header), 6)
+        self.assertEqual(len(header), 9)
         self.assertRegex(header[-1], r"DAMON.*TURING.*FEYNMAN.*ADA.*MEDUSA")
         self.assertNotIn("SHELL", "".join(header))
         self.assertTrue(any("▀" in row for row in header))
         self.assertTrue(any("▄" in row for row in header))
-        self.assertTrue(any("█" in row for row in header))
         self.assertIn("\x1b[38;5;", "".join(header))
         self.assertIn(";48;5;", "".join(header))
         for line in header:
             self.assertLessEqual(width(re.sub(r"\x1b\[[0-9;]+m", "", line)), 80)
-        self.assertEqual(len(room.header(60, 20)), 1)
-        self.assertEqual(len(room.header(80, 9)), 1)
+        self.assertNotIn("OUIJA", "".join(header))
+        wide = room.header(81, 20)
+        self.assertIn("OUIJA", "".join(wide))
+        for lines, columns in ((header, 80), (wide, 81)):
+            sizes = {width(re.sub(r"\x1b\[[0-9;]*m", "", line)) for line in lines}
+            self.assertEqual(len(sizes), 1)
+            self.assertLessEqual(sizes.pop(), columns)
+        self.assertEqual(len(room.header(74, 20)), 1)
+        self.assertEqual(len(room.header(80, 12)), 1)
 
     def test_portraits_follow_agent_ids_and_preserve_custom_ids(self):
         cfg = config.validate({"agents": [{"id": name} for name in ("guest", "medusa", "damon")]})
@@ -75,13 +81,19 @@ class RoomTests(unittest.TestCase):
 
     def test_pixel_art_has_distinct_silhouettes_and_palettes(self):
         sprites = [*portraits.SPIRITS.values(), portraits.FALLBACK]
-        silhouettes = {tuple(re.sub(r"[^.]", "#", row) for row in sprite.bitmap) for sprite in sprites}
+        silhouettes = {tuple(re.sub(r"[0-9a-f]{6}", "######", row) for row in sprite.pixels) for sprite in sprites}
         self.assertEqual(len(silhouettes), 6)
         self.assertEqual(len({sprite.accent for sprite in sprites}), 6)
         for sprite in sprites:
-            self.assertEqual(len(sprite.bitmap), 10)
-            for row in sprite.bitmap:
-                self.assertRegex(row, r"^[.ASHKDPLEG]{10}$")
+            self.assertEqual(len(sprite.pixels), 16)
+            for row in sprite.pixels:
+                self.assertRegex(row, r"^([0-9a-f]{6}|\.{6}){14}$")
+
+    def test_xterm_colors_keep_exact_matches_and_neutral_grays(self):
+        for index in (16, 21, 111, 196, 231, 244):
+            self.assertEqual(portraits.nearest_xterm(portraits.XTERM_COLORS[index - 16]), index)
+        r, g, b = portraits.XTERM_COLORS[portraits.nearest_xterm((90, 90, 92)) - 16]
+        self.assertTrue(r == g == b)
 
     def test_scroll_preserves_position_and_reports_new_messages(self):
         room = self.room

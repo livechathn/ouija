@@ -1,140 +1,188 @@
-"""Original pixel portraits for the room. Two bitmap rows make one terminal row."""
+"""Pixel portraits for the room: 14 x 16 pixels each. Two pixel rows make one terminal row."""
 
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Tuple
 
 
 @dataclass(frozen=True)
 class Portrait:
-    face: str
-    palette: Tuple[int, ...]
-    bitmap: Tuple[str, ...]
-
-    @property
-    def accent(self):
-        return self.palette[0]
+    face: str                  # shown when the terminal is too small or has no color
+    accent: int                # xterm-256 color of the name and the messages
+    pixels: Tuple[str, ...]    # one string per row, six hex digits per pixel; dots leave the background clear
 
 
-# A = accent, S = shade, H = highlight, K = hair, D = deep shadow, P = skin,
-# L = lit skin, E = eye, G = metal or gems. Dots leave the terminal background clear.
 SPIRITS = {
-    "damon": Portrait("‹☾›", (111, 24, 153, 94, 58, 180, 223, 81, 221), (
-        "....KKKK..",
-        "..KKGGKKK.",
-        ".KKKLLLLK.",
-        ".KKLPPPPK.",
-        ".KPEPPEPK.",
-        ".KPLLPPLK.",
-        "..KPGPKK..",
-        "...KKKK...",
-        "..SAHAAS..",
-        ".SAHHAASS.",
+    "damon": Portrait("‹☾›", 111, (
+        "....................................................................................",
+        "........................64585374635c74625b7d6c6583736b..............................",
+        "..................716a695649444536305f514b67575167575173645e86766e..................",
+        "..................3f3733402c216047385b463a6c564a9077667862565f4f48..................",
+        "..................4c3f38c49574ecc09be6c1a3edcdb3fedfc6f1cbab766155584c47............",
+        "..................938277b78d70bc9a7eddb89be0bea3caad97d7b397bead9f..................",
+        "..................876e5e7c5b485f4032c49777d3a7847c59489a7863af927d..................",
+        "..................996e577d898f3c586eca9d7de5bb9a506d808c979fc89b7e..................",
+        "..................a1735dcba48cccb7a4ce9e7fe3bb9fd6c9bce3c1abcfa387..................",
+        "........................a27157a87c60815b4998735fbd957ac49477........................",
+        "........................3d342f684f3e9b745cb18b7381634f5a493f........................",
+        "..............................2e323e413430564844424958..............................",
+        "........................383b471830531b4276285e9a2a5482474857........................",
+        "..................353d502b2f3e2a486e296fb33481c235567b434656485065..................",
+        "............3138492830422d32434055703d8ac73c88c34558705b5d673d455940475b............",
+        "............2a3142202736232a3b4248584386bc3c7eb4464c5c3e45592d3447383f52............",
     )),
-    "turing": Portrait("‹⌗›", (146, 60, 189, 250, 238, 180, 223, 117, 255), (
-        "...GKKK...",
-        "..GGKKKK..",
-        ".KGKLLLK..",
-        ".KLPPPPK..",
-        ".DKEDKED..",
-        ".PLPPPPL..",
-        "..PPGPL...",
-        "...KKK....",
-        "..ASGSAA..",
-        ".SAAHHAAS.",
+    "turing": Portrait("‹⌗›", 146, (
+        "....................................................................................",
+        "..............................cececddedddbeae9e6e8e8e4..............................",
+        "..................b1b1b4c2c2c4d6d7d6d5d4d2d5d5d3cfd0d2cacaceebebe8..................",
+        "............afafb1afb1b5b6b8bb9d928e8b82819a9595aca5a4b7b3b4d2d0cee1e0dd............",
+        "............959698888383a08b7fc09577d2af96e3c8b2eed3bce4c4abb1a29abbbbbb............",
+        "............8f9197977c6ecfa586ebc8aaedcbafefd0b7f3dac4f7d7bbe3cab7b6b8bd............",
+        "............9c9b9ea38a7a8f7665998070ddb99ce1bea2ac9482b29986d1b7a3c0bebf............",
+        "............897c777f6a5d544d4d534340a2816bb19179715f58696161a89181ad9d94............",
+        "............a06e5a9d82737192a4567081b08b73c6a2896b89997999acba9e8dd3a68d............",
+        "............ad7c65b08772b6917cbb9f88cc9d7fe5b99cccb29fccaa96d7af96e5bea2............",
+        "..................a58577c38b6bbc9e89a7897ac2a595d3b6a2e4b08dd2b29f..................",
+        "........................8e827dab9687c09e89d3b39dc5b1a1b4a8a0........................",
+        "..............................898486a19c99b7b1aea49fa2..............................",
+        "..............................676f8c947360b390778e9ec2..............................",
+        "..................3f61ab284a996c81aec8bfb7d5cbc38ca4ce4571c1567fc9..................",
+        "............3c5ba03158a82753aa6f8dc5e6e5e1eaeae67c96c8537bc75079c64a75c3............",
     )),
-    "feynman": Portrait("‹☼›", (215, 130, 229, 94, 52, 180, 223, 231, 220), (
-        "..G.......",
-        ".GG.KKK...",
-        "..GKKKKKK.",
-        "....KLLLK.",
-        "...KPPPPK.",
-        "...PDPDEP.",
-        "...PPPPL..",
-        "....LGL...",
-        ".K.SHGHA..",
-        ".G.SASHAH.",
+    "feynman": Portrait("‹☼›", 215, (
+        "....................................................................................",
+        "..............................855d47895f46956a51a37a63..............................",
+        "..................7156477654417a50388d6853926b56956c568a634e9e765f..................",
+        "............7857456447396442314b2a1946281a663d297c523b7e5641835b45946b53............",
+        "............5f4b4141271a7b523bc49677b99379c8a68fefd0b8ecc9ad8a624b7f553f............",
+        "............4e392f7c5947c19477e6be9ff3d0b3f9d8beefd3bef3d3b9cfa98e714936............",
+        "............59453b96715c91664d91654cd8af91ddb699ac8065b18469c0987d785543............",
+        "............765443a07a636e5342634231cb997ae6ba9877523c8e7666caa3889e755f............",
+        "............a3654ab9917baa8f7191704fdbab8df6d0b4a2805cb8a188e3bea5dea888............",
+        "..................be8a70e6ab8aeabd9ccc9373e8b89af8d2b7f8c7abeab99b..................",
+        "........................b97f61cb9a79c69173e0b295dfb292d69e7f........................",
+        "..............................a8775ac28e6fd2a080c19272..............................",
+        "........................6f3f268568539c6e53b68b70bb9c81ab642c........................",
+        "..................91552e84451ca58c72b1805ccd9d76d2bea6b46b30bc783f..................",
+        "............8f5834915125984e19c6a98bc5946edcab82cbb196b6723bb9763eb67039............",
+        "............8b502a7a421f8c4717c29c7ace8e5de0a371c29f80b46d35a7602caf6833............",
     )),
-    "ada": Portrait("‹◇›", (213, 90, 225, 95, 53, 181, 224, 231, 221), (
-        "...KGK....",
-        "..KKHKK...",
-        "..KLLLKK..",
-        ".KKPPPKKK.",
-        ".KLDPDLPK.",
-        ".KKLPLKKK.",
-        "..GPPP.G..",
-        "...HGH....",
-        "..HAAAH...",
-        ".SASASAS..",
+    "ada": Portrait("‹◇›", 213, (
+        "....................................................................................",
+        "........................564e4b4a3f3c534845504542574b48625854........................",
+        "..................534e4c3f35334639364d4443362c2a5d514e5f53505d514e..................",
+        "............615f5f4741402e242234292977675f5342394a41416a605f564a47615652............",
+        "............4b47462b2321382a26866f62e7cbb4e4c8b4846f6350423d413431554946............",
+        "......373331322f2e574439ad8d79d5b7a1e5c8b2ecd1bce4ccb9c7ab98745f543e3432514642......",
+        "......312d292d2a289a7c6996756096745fd9b7a0e2c3adac8b76b49480c7ac98392f2c433935......",
+        "............4d3e3791766549374b624953d4af96e9cab36b5160665466b3998766524a............",
+        "............a4715bb58f78ae8b9fa48196dfbba0f5dbc4b594abbd9db4e2c3abe0b6a1............",
+        "..................b68976d9a087e9c4a9d1a68fe7c4aef7d9c2f4c5addeb7a2..................",
+        "........................b68470c0957eca9d87d9af9ad2aa93d2a390........................",
+        "..............................ab9281ab856fc29e88cbb5a2..............................",
+        "..................6f3d5f51234574647088747ca19198a791a6773468934c7b..................",
+        "..................763b67642d57512858553467603f707346797f3f71935180..................",
+        "............6239576a2f5a5025487c386b874074894777975786692e5e793d6a8a487a............",
+        "..................47224232172d5f2950892f618d31627433644a1f44592c54..................",
     )),
-    "medusa": Portrait("‹∿›", (84, 29, 157, 35, 22, 114, 193, 226, 222), (
-        "H..K..H..H",
-        "KKKA.GKKKA",
-        ".KHKKKAKK.",
-        "K.KLLLKK.K",
-        "K.KPLEKK.K",
-        ".SKELPKS..",
-        "..KPDPK.K.",
-        ".K.LGL.HK.",
-        ".KAAGAKK..",
-        "..ASHSAS..",
+    "medusa": Portrait("‹∿›", 84, (
+        "....................................................................................",
+        "..............................1f2d342d3a41232c36283b40..............................",
+        "........................1b3c36187f5325765305603929895e47625e........................",
+        "..................27333616895152915f88ac8386ae834d7b513c9e6b38514e..................",
+        "..................144a3646a967d3b5a3dfc6b5e8d2c3d1b7aa3a9d5b21714f..................",
+        "............29222d185c3d709468a78b82c4b9a2c8bda6c3a59d7d946e1793532e363d............",
+        "............2f3d3f1f653b5463503e6442b1a38bc9b59e578057696b59278d4d358765............",
+        "............1966401f4f2b818b766dbf84c1b19bd6c6b179cc91abae98304e2f1e9e5b............",
+        "............1e7d4a133d25917462d5b29fbda890d0bba6ebcab8cba4911b4229158f4d............",
+        "............1f42331b6d4031392a91856fb79d87cdaf99b9a58d4c57420e6c3b194934............",
+        "............14482f134d310743230f160f686f4f7b8b63162819053f201848331d603e............",
+        "............1e724317653f10241f004e28268544299f55096e41141d1a2364421c824a............",
+        "........................1171430db75f17ba6828c5752aca77248255........................",
+        "..................1474420e964c16b96923ba6f29c0732dc87d1ac16a1d8e56..................",
+        "..................10944a0a733618ad6120b66a20b96a28be7212a4511bbd67..................",
+        "..................0e8e46065e280d8c4610a05112a95713a9580c8a3e1cb463..................",
     )),
 }
 
-FALLBACK = Portrait("‹·›", (147, 60, 189, 99, 17, 183, 225, 231, 141), (
-    ".....H....",
-    "....HAH...",
-    "...HAASH..",
-    "..HAADDHS.",
-    "..HAEEDHS.",
-    "..HADDHHS.",
-    ".HAHHAHH..",
-    ".HAASASS..",
-    ".ASHHAAH..",
-    "..H..HA...",
+# A hooded visitor for custom agent ids.
+FALLBACK = Portrait("‹·›", 147, (
+    "....................................................................................",
+    "....................................................................................",
+    "....................................................................................",
+    "....................................................................................",
+    "....................................................................................",
+    "....................................................................................",
+    "..........................................d7d7ff....................................",
+    "....................................d7d7ffafafffd7d7ff..............................",
+    "..............................d7d7ffafafffafafff5f5f87d7d7ff........................",
+    "........................d7d7ffafafffafafff00005f00005fd7d7ff5f5f87..................",
+    "........................d7d7ffafafffffffffffffff00005fd7d7ff5f5f87..................",
+    "........................d7d7ffafafff00005f00005fd7d7ffd7d7ff5f5f87..................",
+    "..................d7d7ffafafffd7d7ffd7d7ffafafffd7d7ffd7d7ff........................",
+    "..................d7d7ffafafffafafff5f5f87afafff5f5f875f5f87........................",
+    "..................afafff5f5f87d7d7ffd7d7ffafafffafafffd7d7ff........................",
+    "........................d7d7ff............d7d7ffafafff..............................",
 ))
 
-PORTRAIT_WIDTH = len(FALLBACK.bitmap[0])
-PORTRAIT_ROWS = len(FALLBACK.bitmap) // 2
+CLEAR = "......"
+PORTRAIT_WIDTH = len(FALLBACK.pixels[0]) // len(CLEAR)
+PORTRAIT_ROWS = len(FALLBACK.pixels) // 2
 RESET = "\x1b[0m"
 XTERM_LEVELS = (0, 95, 135, 175, 215, 255)
+XTERM_COLORS = tuple((r, g, b) for r in XTERM_LEVELS for g in XTERM_LEVELS for b in XTERM_LEVELS) + tuple(
+    (8 + 10 * i,) * 3 for i in range(24))
+
+
+def perceived(rgb):
+    """OKLab, with hue weighted above lightness: a wrong tint shows more than a slightly darker pixel."""
+    r, g, b = ((c / 255 / 12.92) if c <= 10 else ((c / 255 + 0.055) / 1.055) ** 2.4 for c in rgb)
+    l = (0.4122 * r + 0.5363 * g + 0.0515 * b) ** (1 / 3)
+    m = (0.2119 * r + 0.6807 * g + 0.1074 * b) ** (1 / 3)
+    s = (0.0883 * r + 0.2817 * g + 0.6300 * b) ** (1 / 3)
+    return (0.2105 * l + 0.7936 * m - 0.0041 * s,
+            HUE_WEIGHT * (1.9780 * l - 2.4286 * m + 0.4506 * s),
+            HUE_WEIGHT * (0.0259 * l + 0.7828 * m - 0.8087 * s))
+
+
+HUE_WEIGHT = 2.5
+XTERM_PERCEIVED = tuple(perceived(color) for color in XTERM_COLORS)
+
+
+@lru_cache(maxsize=None)
+def nearest_xterm(rgb):
+    x, y, z = perceived(rgb)
+    return 16 + min(range(len(XTERM_COLORS)), key=lambda i: (
+        (x - XTERM_PERCEIVED[i][0]) ** 2 + (y - XTERM_PERCEIVED[i][1]) ** 2 + (z - XTERM_PERCEIVED[i][2]) ** 2))
 
 
 def for_agent(agent_id):
     return SPIRITS.get(agent_id, FALLBACK)
 
 
-def color_code(index, background=False, truecolor=False):
+def color_code(pixel, background=False, truecolor=False):
     channel = 48 if background else 38
-    if not truecolor:
-        return f"{channel};5;{index}"
-    red, remainder = divmod(index - 16, 36)
-    green, blue = divmod(remainder, 6)
-    r, g, b = (XTERM_LEVELS[level] for level in (red, green, blue))
-    return f"{channel};2;{r};{g};{b}"
+    rgb = tuple(int(pixel[i:i + 2], 16) for i in (0, 2, 4))
+    if truecolor:
+        return "{};2;{};{};{}".format(channel, *rgb)
+    return f"{channel};5;{nearest_xterm(rgb)}"
 
 
 def pixel_cell(top, bottom, truecolor):
-    if top == bottom == ".":
+    if top == bottom == CLEAR:
         return " "
-    if top == bottom:
-        glyph, foreground, background = "█", top, None
-    elif bottom == ".":
-        glyph, foreground, background = "▀", top, None
-    elif top == ".":
-        glyph, foreground, background = "▄", bottom, None
+    if bottom == CLEAR:
+        glyph, codes = "▀", [color_code(top, truecolor=truecolor)]
+    elif top == CLEAR:
+        glyph, codes = "▄", [color_code(bottom, truecolor=truecolor)]
     else:
-        glyph, foreground, background = "▀", top, bottom
-    codes = [color_code(foreground, truecolor=truecolor)]
-    if background is not None:
-        codes.append(color_code(background, background=True, truecolor=truecolor))
+        glyph, codes = "▀", [color_code(top, truecolor=truecolor), color_code(bottom, True, truecolor)]
     return "\x1b[" + ";".join(codes) + "m" + glyph + RESET
 
 
 def draw(portrait, truecolor):
-    palette = dict(zip("ASHKDPLEG", portrait.palette))
-    art = portrait.bitmap
+    size = len(CLEAR)
     return tuple(
-        "".join(pixel_cell(palette.get(top, "."), palette.get(bottom, "."), truecolor)
-                for top, bottom in zip(upper, lower))
-        for upper, lower in zip(art[::2], art[1::2])
+        "".join(pixel_cell(upper[x:x + size], lower[x:x + size], truecolor) for x in range(0, len(upper), size))
+        for upper, lower in zip(portrait.pixels[::2], portrait.pixels[1::2])
     )

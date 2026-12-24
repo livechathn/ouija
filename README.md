@@ -34,9 +34,9 @@ commands with the CLIs you have installed. Windows 6–9 open as plain shells in
 Ouija passes explicit indices even if your tmux has `base-index 1`.
 
 In the room, type `@damon hello` or `@all status?`. The header keeps the five spirit portraits above the
-conversation. Custom agent IDs get a hooded portrait. The five rows of half blocks use 256 colors or
-truecolor when `COLORTERM` is `truecolor` or `24bit`. Narrow or short terminals, or terminals with
-`NO_COLOR` set, get a one-line roster. Use the mouse wheel or PgUp/PgDn to read earlier messages.
+conversation. Custom agent IDs get a hooded portrait. The eight rows of half blocks use 256 colors or
+truecolor when `COLORTERM` is `truecolor` or `24bit`. Five portraits fit in 75 columns; from 81 the board joins them.
+Narrow or short terminals, or terminals with `NO_COLOR` set, get a one-line roster. Use the mouse wheel or PgUp/PgDn to read earlier messages.
 The `↓ N new` indicator counts messages that arrive while you're scrolled up.
 Use ↑/↓ to recall sent lines or return to your draft. Multiline paste stays in the input box until you
 press Enter. Use `/help` for commands, `/quit` to exit the chat, or `Ctrl-b <number>` to switch windows.
