@@ -25,7 +25,7 @@ class RoomTests(unittest.TestCase):
         self.assertEqual(len(narrow), 1)
         self.assertIn("+", narrow[0])
         self.assertEqual(len(short), 1)
-        self.assertIn("[•‿•] DAE1", short[0])
+        self.assertIn("‹·› DAE1", short[0])
         room.receive("dae1", room.cfg.human, "12:00", "漢" * 40)
         room.feed("@DAE1 looking good")
         for columns, rows in ((1, 1), (2, 4), (20, 7), (80, 24)):
@@ -35,13 +35,14 @@ class RoomTests(unittest.TestCase):
             self.assertTrue(all(width(line) <= columns for _, line in lines))
         self.assertIn("│ you ▸ @DAE1 looking good", room.frame(80, 24))
 
-    def test_eight_pixel_portraits_fit_standard_terminal(self):
-        cfg = config.validate({"agents": [{"id": f"DAE{i}"} for i in range(1, 9)]})
+    def test_five_pixel_portraits_fit_standard_terminal(self):
+        cfg = config.load(ROOT / "examples" / "agents.json")
         with patch.dict(os.environ, {}, clear=True):
             room = Room(cfg)
         header = room.header(80, 20)
         self.assertEqual(len(header), 6)
-        self.assertRegex(header[-1], r"DAE1.*DAE2.*DAE3.*DAE4.*DAE5.*DAE6.*DAE7.*DAE8")
+        self.assertRegex(header[-1], r"DAMON.*TURING.*FEYNMAN.*ADA.*MEDUSA")
+        self.assertNotIn("SHELL", "".join(header))
         self.assertTrue(any("▀" in row for row in header))
         self.assertTrue(any("▄" in row for row in header))
         self.assertTrue(any("█" in row for row in header))
@@ -49,8 +50,17 @@ class RoomTests(unittest.TestCase):
         self.assertIn(";48;5;", "".join(header))
         for line in header:
             self.assertLessEqual(width(re.sub(r"\x1b\[[0-9;]+m", "", line)), 80)
-        self.assertEqual(len(room.header(77, 20)), 1)
+        self.assertEqual(len(room.header(60, 20)), 1)
         self.assertEqual(len(room.header(80, 9)), 1)
+
+    def test_portraits_follow_agent_ids_and_preserve_custom_ids(self):
+        cfg = config.validate({"agents": [{"id": name} for name in ("guest", "medusa", "damon")]})
+        with patch.dict(os.environ, {}, clear=True):
+            room = Room(cfg)
+        self.assertIs(room.roster["guest"], portraits.FALLBACK)
+        self.assertIs(room.roster["medusa"], portraits.SPIRITS["medusa"])
+        self.assertIs(room.roster["damon"], portraits.SPIRITS["damon"])
+        self.assertRegex(room.header(80, 20)[-1], r"GUEST.*MEDUSA.*DAMON")
 
     def test_truecolor_and_no_color_rosters(self):
         with patch.dict(os.environ, {"COLORTERM": "truecolor"}, clear=True):
@@ -60,15 +70,18 @@ class RoomTests(unittest.TestCase):
         with patch.dict(os.environ, {"COLORTERM": "24bit", "NO_COLOR": ""}, clear=True):
             header = Room(self.room.cfg).header(80, 20)
         self.assertEqual(len(header), 1)
-        self.assertIn("[•‿•] DAE1", header[0])
+        self.assertIn("‹·› DAE1", header[0])
         self.assertNotIn("\x1b", header[0])
 
-    def test_pixel_art_has_eight_distinct_uniform_bitmaps(self):
-        self.assertEqual(len(set(portraits.ART)), 8)
-        for bitmap in portraits.ART:
-            self.assertEqual(len(bitmap), 10)
-            for row in bitmap:
-                self.assertRegex(row, r"^[.ASHVE]{8}$")
+    def test_pixel_art_has_distinct_silhouettes_and_palettes(self):
+        sprites = [*portraits.SPIRITS.values(), portraits.FALLBACK]
+        silhouettes = {tuple(re.sub(r"[^.]", "#", row) for row in sprite.bitmap) for sprite in sprites}
+        self.assertEqual(len(silhouettes), 6)
+        self.assertEqual(len({sprite.accent for sprite in sprites}), 6)
+        for sprite in sprites:
+            self.assertEqual(len(sprite.bitmap), 10)
+            for row in sprite.bitmap:
+                self.assertRegex(row, r"^[.ASHKDPLEG]{10}$")
 
     def test_scroll_preserves_position_and_reports_new_messages(self):
         room = self.room

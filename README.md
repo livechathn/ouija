@@ -28,16 +28,16 @@ closed terminal) it rebuilds your windows from the last saved layout; if nothing
 config. `Ctrl-b d` detaches and everything keeps running. Other commands: `ouija doctor` (checks, install hints, MCP
 snippets), `ouija doctor --smoke` (build, deliver one message, save, kill, restore, on a throwaway tmux server).
 
-A fresh install builds window 0 = the human's room (default name `room`) plus nine agent windows, 1 to 9
-(`agent-1` ... `agent-9`, aliases `a1` ... `a9`, placeholder commands until you run `ouija connect`). Window 0 is
-always the room, even if your tmux has `base-index 1`: ouija passes explicit indices. Edit the config to use fewer
-or other agents.
+A fresh install gives you ten windows. Window 0 is the room. Windows 1–5 are Damon, Turing, Feynman,
+Ada Lovelace and Medusa from Greek myth, in that order. Use `ouija connect` to fill their placeholder
+commands with the CLIs you have installed. Windows 6–9 open as plain shells in your home directory.
+Ouija passes explicit indices even if your tmux has `base-index 1`.
 
-In the room window type `@agent-1 hello` or `@all status?`.
-The robot roster stays at the top while the conversation scrolls. Eight pixel-art portraits use five rows of half blocks, with names underneath.
-The header uses 256 colors or truecolor when `COLORTERM` is `truecolor` or `24bit`. On narrow or short
-terminals, or with `NO_COLOR` set, it shows single-line faces. Use the mouse wheel or PgUp/PgDn to read earlier
-messages and look for `↓ N new` when messages arrive while you're scrolled up.
+In the room, type `@damon hello` or `@all status?`. The header keeps the five spirit portraits above the
+conversation. Custom agent IDs get a hooded portrait. The five rows of half blocks use 256 colors or
+truecolor when `COLORTERM` is `truecolor` or `24bit`. Narrow or short terminals, or terminals with
+`NO_COLOR` set, get a one-line roster. Use the mouse wheel or PgUp/PgDn to read earlier messages.
+The `↓ N new` indicator counts messages that arrive while you're scrolled up.
 Use ↑/↓ to recall sent lines or return to your draft. Multiline paste stays in the input box until you
 press Enter. Use `/help` for commands, `/quit` to exit the chat, or `Ctrl-b <number>` to switch windows.
 
@@ -47,7 +47,7 @@ Subcommands: `up [--no-attach]` (what bare `ouija` does), `connect`, `check`, `c
 ## Connect an agent CLI
 
 Open a new terminal after installing, then run `ouija connect` (`--auto` also works). It detects `claude`, `codex`, `opencode`,
-and `agy` (Antigravity CLI) on your PATH, also looking in `~/.opencode/bin` for OpenCode. It registers Ouija in each, and gives each detected client an agent window.
+and `agy` (Antigravity CLI) on your PATH, also looking in `~/.opencode/bin` for OpenCode. It registers Ouija in each, and assigns each detected client to an open spirit slot in the example config.
 It can replace an unedited example from earlier releases. It skips custom configs and keeps registrations that
 already exist. If a registration fails, it continues with the others and lists what to retry.
 Then run `ouija` to open the room.
@@ -110,7 +110,7 @@ configured human room are skipped. Ouija tries `.bak` and then the config if the
 What restore does not do: it never types anything into a pane and never replays scrollback. Running programs are
 restarted, not revived; a CLI only gets its conversation back if its own resume command does that.
 Set `"last_lines": 200` in the config to also keep a plain-text copy of each window's last lines, written at each
-save and readable with `ouija last agent-1`. It is never injected anywhere. It may contain whatever was on screen,
+save and readable with `ouija last damon`. It is never injected anywhere. It may contain whatever was on screen,
 including secrets (files are 0600, directory 0700), so it is off by default.
 
 ## Configuration
@@ -124,8 +124,10 @@ The installer copies `examples/agents.json` there only if no config exists.
   "human": "human",
   "human_window": "room",
   "agents": [
-    {"id": "agent-1", "window": "agent-1", "aliases": ["a1"], "cwd": "~", "command": "claude"},
-    {"id": "shell",   "window": "shell",   "command": ""}
+    {"id": "damon", "window": "damon", "aliases": ["a1"], "cwd": "~", "command": "claude"}
+  ],
+  "shells": [
+    {"window": "shell-6", "cwd": "~", "command": ""}
   ]
 }
 ```
@@ -137,6 +139,7 @@ The installer copies `examples/agents.json` there only if no config exists.
 | `human_window` | window that runs the chat room |
 | `tmux_defaults` | optional, `true` (default): apply the tmux session settings below; `false` leaves tmux alone |
 | `last_lines` | optional, 0 (default) to 2000: keep this many trailing lines per window for `ouija last` |
+| `shells` | optional plain windows after the agents, with a unique `window`, optional `cwd` and empty `command`. They stay out of `@all` and the room header |
 | `id` | agent id (lowercase letters, digits, `_`, `-`) |
 | `window` | tmux window name (defaults to `id`) |
 | `aliases` | optional extra names for `@mentions` and `say` |

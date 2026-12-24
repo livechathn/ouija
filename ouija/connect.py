@@ -13,6 +13,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+from itertools import chain
 from pathlib import Path
 from typing import List, Optional, Tuple
 
@@ -23,7 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 CLIENTS = ("claude", "codex", "opencode", "agy")
 EXAMPLE = ROOT / "examples" / "agents.json"
 
-# Canonical JSON hashes of the three shipped example configs. Ignore formatting,
+# Canonical JSON hashes of previously shipped example configs. Ignore formatting,
 # while preserving any user change to a field, an alias, or the window order.
 STOCK_CONFIG_HASHES = {
     "36cff42ff55bd40dd752f871a43a514eaaecfdfc5ad124a4eac530ecd4d0a2a1",  # first release
@@ -148,7 +149,8 @@ def auto_connect(path: Path, dry_run: bool) -> int:
     stamp = path.with_name(path.name + ".ouija-auto")
     digest = fingerprint(raw)
     managed = stamp.is_file() and stamp.read_text(encoding="utf-8").strip() == digest
-    if digest not in STOCK_CONFIG_HASHES and not managed:
+    example_raw = EXAMPLE.read_text(encoding="utf-8")
+    if digest not in STOCK_CONFIG_HASHES and digest != fingerprint(example_raw) and not managed:
         print(f"kept your existing config at {path}; run `ouija` to start the room")
         return 0
 
@@ -157,11 +159,14 @@ def auto_connect(path: Path, dry_run: bool) -> int:
         print("ouija: no supported agent CLI found (claude, codex, opencode, agy).", file=sys.stderr)
         return 1
 
-    example = json.loads(EXAMPLE.read_text(encoding="utf-8"))
-    data = json.loads(raw) if managed else dict(example, agents=[])
+    example = json.loads(example_raw)
+    data = json.loads(raw) if managed else json.loads(example_raw)
     agents = data["agents"]
-    existing = {Path(shlex.split(a["command"])[0]).name: a for a in agents}
-    available = iter(a for a in example["agents"] if a["id"] not in {entry["id"] for entry in agents})
+    pending = [a for a in agents if cfgmod.is_placeholder(a["command"]) or not a["command"].strip()]
+    existing = {Path(shlex.split(a["command"])[0]).name for a in agents if a not in pending}
+    # Older managed configs kept only connected slots. Keep their assigned ids and order.
+    ids = {a["id"] for a in agents}
+    available = chain(pending, (a for a in example["agents"] if a["id"] not in ids))
     ready, failed = [], []
     executable = ouija_exe()
     for client in clients:
@@ -174,7 +179,12 @@ def auto_connect(path: Path, dry_run: bool) -> int:
         if client not in existing:
             agent = next(available)
             agent["command"] = shlex.quote(client_exe(client))
-            agents.append(agent)
+            if agent["id"] not in ids:
+                taken = {a["id"] for a in agents}
+                taken.update(alias for entry in agents for alias in entry.get("aliases", []))
+                agent["aliases"] = [alias for alias in agent["aliases"] if alias not in taken]
+                agents.append(agent)
+                ids.add(agent["id"])
         ready.append(client)
 
     if dry_run:

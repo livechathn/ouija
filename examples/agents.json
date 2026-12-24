@@ -5,8 +5,8 @@
   "tmux_defaults": true,
   "agents": [
     {
-      "id": "agent-1",
-      "window": "agent-1",
+      "id": "damon",
+      "window": "damon",
       "aliases": [
         "a1"
       ],
@@ -14,8 +14,8 @@
       "command": "echo 'PLACEHOLDER: no agent CLI set for this window. Run: ouija connect'"
     },
     {
-      "id": "agent-2",
-      "window": "agent-2",
+      "id": "turing",
+      "window": "turing",
       "aliases": [
         "a2"
       ],
@@ -23,8 +23,8 @@
       "command": "echo 'PLACEHOLDER: no agent CLI set for this window. Run: ouija connect'"
     },
     {
-      "id": "agent-3",
-      "window": "agent-3",
+      "id": "feynman",
+      "window": "feynman",
       "aliases": [
         "a3"
       ],
@@ -32,8 +32,8 @@
       "command": "echo 'PLACEHOLDER: no agent CLI set for this window. Run: ouija connect'"
     },
     {
-      "id": "agent-4",
-      "window": "agent-4",
+      "id": "ada",
+      "window": "ada",
       "aliases": [
         "a4"
       ],
@@ -41,49 +41,35 @@
       "command": "echo 'PLACEHOLDER: no agent CLI set for this window. Run: ouija connect'"
     },
     {
-      "id": "agent-5",
-      "window": "agent-5",
+      "id": "medusa",
+      "window": "medusa",
       "aliases": [
         "a5"
       ],
       "cwd": "~",
       "command": "echo 'PLACEHOLDER: no agent CLI set for this window. Run: ouija connect'"
+    }
+  ],
+  "shells": [
+    {
+      "window": "shell-6",
+      "cwd": "~",
+      "command": ""
     },
     {
-      "id": "agent-6",
-      "window": "agent-6",
-      "aliases": [
-        "a6"
-      ],
+      "window": "shell-7",
       "cwd": "~",
-      "command": "echo 'PLACEHOLDER: no agent CLI set for this window. Run: ouija connect'"
+      "command": ""
     },
     {
-      "id": "agent-7",
-      "window": "agent-7",
-      "aliases": [
-        "a7"
-      ],
+      "window": "shell-8",
       "cwd": "~",
-      "command": "echo 'PLACEHOLDER: no agent CLI set for this window. Run: ouija connect'"
+      "command": ""
     },
     {
-      "id": "agent-8",
-      "window": "agent-8",
-      "aliases": [
-        "a8"
-      ],
+      "window": "shell-9",
       "cwd": "~",
-      "command": "echo 'PLACEHOLDER: no agent CLI set for this window. Run: ouija connect'"
-    },
-    {
-      "id": "agent-9",
-      "window": "agent-9",
-      "aliases": [
-        "a9"
-      ],
-      "cwd": "~",
-      "command": "echo 'PLACEHOLDER: no agent CLI set for this window. Run: ouija connect'"
+      "command": ""
     }
   ]
 }

@@ -59,6 +59,9 @@ def _config_items(cfg: Config) -> List[dict]:
     for n, a in enumerate(cfg.agents, 1):
         items.append({"index": n, "name": a.window, "me": a.id, "cmd": a.command, "py": False,
                       "cwd": str(Path(a.cwd).expanduser()) if a.cwd else home, "splits": [], "layout": ""})
+    for n, shell in enumerate(cfg.shells, len(items)):
+        items.append({"index": n, "name": shell.window, "me": "", "cmd": "", "py": False,
+                      "cwd": str(Path(shell.cwd).expanduser()) if shell.cwd else home, "splits": [], "layout": ""})
     return items
 
 
@@ -422,7 +425,7 @@ def _ensure(cfg: Config, say: Callable[[str], None]) -> str:
         result = "restored"
     else:
         _make(cfg, _config_items(cfg), None)
-        say(f"created session '{cfg.session}' from the config with {len(cfg.agents)} agent window(s)")
+        say(f"created session '{cfg.session}' from the config with {len(cfg.agents)} agent window(s) and {len(cfg.shells)} plain shell(s)")
         result = "created"
     set_hooks(cfg)            # after the windows exist, so building them does not trigger partial saves
     save(cfg)

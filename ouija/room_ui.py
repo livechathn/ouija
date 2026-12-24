@@ -72,10 +72,12 @@ class Entry:
 class Room:
     def __init__(self, cfg):
         self.cfg = cfg
-        self.colors = {a.id: portraits.COLORS[i % len(portraits.ART)][0] for i, a in enumerate(cfg.agents)}
+        self.roster = {agent.id: portraits.for_agent(agent.id) for agent in cfg.agents}
+        self.colors = {agent_id: portrait.accent for agent_id, portrait in self.roster.items()}
         self.color = "NO_COLOR" not in os.environ
         truecolor = os.environ.get("COLORTERM", "").lower() in ("truecolor", "24bit")
-        self.portrait_art = tuple(portraits.draw(i, truecolor) for i in range(len(portraits.ART))) if self.color else ()
+        self.portrait_art = ({portrait: portraits.draw(portrait, truecolor) for portrait in set(self.roster.values())}
+                             if self.color else {})
         self.state = {"traffic": True}
         self.incoming = queue.Queue()
         self.outgoing = queue.Queue()
@@ -102,24 +104,24 @@ class Room:
             return []
         prefix = fit(" OUIJA", columns)
         remaining = columns - width(prefix)
-        tiles = [(fit(agent.id.upper(), 10), i % len(portraits.ART))
-                 for i, agent in enumerate(self.cfg.agents)]
+        tiles = [(fit(agent_id.upper(), 10), portrait) for agent_id, portrait in self.roster.items()]
         sizes = [max(portraits.PORTRAIT_WIDTH, width(name)) for name, _ in tiles]
         height = portraits.PORTRAIT_ROWS + 1
         if (self.color and self.portrait_art and available_rows >= height + 4
                 and sum(sizes) + len(tiles) <= remaining):
-            lines = [prefix] + [" " * width(prefix)] * (height - 1)
-            for (name, index), size in zip(tiles, sizes):
-                parts = (*self.portrait_art[index], self.paint(name, f"1;38;5;{portraits.COLORS[index][0]}"))
+            board = (prefix, " ☾  ☼ ", "  /\\  ", " /  \\ ", " \\__/ ", "  ·   ")
+            lines = [self.paint(line, "38;5;180") for line in board]
+            for (name, portrait), size in zip(tiles, sizes):
+                parts = (*self.portrait_art[portrait], self.paint(name, f"1;38;5;{portrait.accent}"))
                 part_widths = [portraits.PORTRAIT_WIDTH] * portraits.PORTRAIT_ROWS + [width(name)]
                 for row, (part, part_width) in enumerate(zip(parts, part_widths)):
                     padding = size - part_width
                     lines[row] += " " * (1 + padding // 2) + part + " " * (padding - padding // 2)
             return lines
         # Compact faces preserve room for messages on small terminals and without color.
-        compact = sum(width(name) + width(portraits.FACES[index]) + 2 for name, index in tiles) > remaining
-        for i, (name, index) in enumerate(tiles):
-            face, color = portraits.FACES[index], portraits.COLORS[index][0]
+        compact = sum(width(name) + width(portrait.face) + 2 for name, portrait in tiles) > remaining
+        for i, (name, portrait) in enumerate(tiles):
+            face, color = portrait.face, portrait.accent
             tile = " " + (face[1:-1] if compact else face) + " " + name
             reserve = len(f" +{len(tiles) - i - 1}") if i < len(tiles) - 1 else 0
             if width(tile) + reserve > remaining:

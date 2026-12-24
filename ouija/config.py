@@ -47,6 +47,12 @@ class Agent:
     extra_enter: bool = False
 
 
+@dataclass(frozen=True)
+class Shell:
+    window: str
+    cwd: str = ""
+
+
 @dataclass
 class Config:
     session: str
@@ -56,6 +62,7 @@ class Config:
     last_lines: int = 0
     tmux_defaults: bool = True
     path: Optional[Path] = None
+    shells: List[Shell] = field(default_factory=list)
     _names: Dict[str, Tuple[str, Optional[Agent]]] = field(default_factory=dict, repr=False)
 
     def resolve(self, name: str) -> Optional[Tuple[str, Optional[Agent]]]:
@@ -129,9 +136,27 @@ def validate(data: object, path: Optional[Path] = None) -> Config:
                 raise ConfigError(f"{where}: name {n!r} is already used")
             names[n] = ("agent", agent)
         agents.append(agent)
+    raw_shells = data.get("shells", [])
+    if not isinstance(raw_shells, list):
+        raise ConfigError("config: 'shells' must be a list")
+    shells = []
+    for i, item in enumerate(raw_shells):
+        where = f"shells[{i}]"
+        if not isinstance(item, dict):
+            raise ConfigError(f"{where}: must be an object")
+        win = _str(item, "window", where, "")
+        if not WINDOW_RE.match(win):
+            raise ConfigError(f"{where}: invalid window name {win!r}")
+        if win in windows:
+            raise ConfigError(f"{where}: duplicate window name {win!r}")
+        if _str(item, "command", where, ""):
+            raise ConfigError(f"{where}: plain shell command must be empty")
+        windows.add(win)
+        shells.append(Shell(window=win, cwd=_str(item, "cwd", where, "")))
+
     for a in agents:                      # window names also resolve, if they don't clash
         names.setdefault(a.window.lower(), ("agent", a))
-    return Config(session=session, human=human, human_window=hwin, agents=agents, last_lines=last, tmux_defaults=tdef, path=path, _names=names)
+    return Config(session=session, human=human, human_window=hwin, agents=agents, last_lines=last, tmux_defaults=tdef, path=path, shells=shells, _names=names)
 
 
 def load(path: Optional[Path] = None) -> Config:

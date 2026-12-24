@@ -67,8 +67,8 @@ class ConfigTests(Base):
 
     def test_valid_example_config(self):
         cfg = config.load(ROOT / "examples" / "agents.json")
-        self.assertEqual([a.id for a in cfg.agents], ["agent-%d" % i for i in range(1, 10)])
-        self.assertEqual(cfg.resolve("A1")[1].id, "agent-1")      # alias, case-insensitive
+        self.assertEqual([a.id for a in cfg.agents], ["damon", "turing", "feynman", "ada", "medusa"])
+        self.assertEqual(cfg.resolve("A1")[1].id, "damon")      # alias, case-insensitive
         self.assertEqual(cfg.resolve("human")[0], "human")
 
     def test_rejections(self):
@@ -107,10 +107,10 @@ class SanitizeTests(unittest.TestCase):
 
     def test_mention_parsing(self):
         cfg = config.load(ROOT / "examples" / "agents.json")
-        self.assertEqual(chat.parse(cfg, "@a1 hi there"), (["agent-1"], "@a1 hi there"))
-        t, text = chat.parse(cfg, "@a1 @agent-2 hi")
-        self.assertEqual(t, ["agent-1", "agent-2"])
-        self.assertEqual(chat.parse(cfg, "@all go")[0], ["agent-%d" % i for i in range(1, 10)])
+        self.assertEqual(chat.parse(cfg, "@a1 hi there"), (["damon"], "@a1 hi there"))
+        t, text = chat.parse(cfg, "@a1 @turing hi")
+        self.assertEqual(t, ["damon", "turing"])
+        self.assertEqual(chat.parse(cfg, "@all go")[0], ["damon", "turing", "feynman", "ada", "medusa"])
         self.assertEqual(chat.parse(cfg, "@a1")[1], "")
         self.assertEqual(chat.parse(cfg, "no mention")[0], [])
         self.assertEqual(chat.parse(cfg, "mail me at x@nobody.org")[0], [])
@@ -653,11 +653,11 @@ class DiagnosticsTests(Base):
 
     def test_placeholder_warning_and_example(self):
         ex = json.loads((ROOT / "examples" / "agents.json").read_text())
-        self.assertEqual(sum("PLACEHOLDER" in a["command"] for a in ex["agents"]), 9)
+        self.assertEqual(sum("PLACEHOLDER" in a["command"] for a in ex["agents"]), 5)
         Path(os.environ["OUIJA_CONFIG"]).write_text((ROOT / "examples" / "agents.json").read_text())
         r = subprocess.run([sys.executable, str(ROOT / "bin" / "ouija"), "up", "--no-attach"], capture_output=True,
                            text=True, env=os.environ.copy(), timeout=60)
-        self.assertIn("agent 'agent-1' still has a placeholder", r.stdout)
+        self.assertIn("agent 'damon' still has a placeholder", r.stdout)
         self.assertIn("ouija connect", r.stdout)
         self.assertTrue(config.placeholder_agents(config.load()))
 
@@ -679,13 +679,19 @@ class LayoutTests(Base):
         self.assertEqual(rc, 0, out)
         return [l.split("\t") for l in out.splitlines()]
 
-    def test_example_is_human_plus_nine(self):
+    def test_example_has_five_spirits_and_four_plain_shells(self):
         shutil.copy(ROOT / "examples" / "agents.json", os.environ["OUIJA_CONFIG"])
         cfg = config.load()
-        self.assertEqual(len(cfg.agents), 9)
+        self.assertEqual(len(cfg.agents), 5)
+        self.assertEqual(chat.parse(cfg, "@all hi")[0], ["damon", "turing", "feynman", "ada", "medusa"])
+        self.assertIsNone(cfg.resolve("shell-6"))
+        self.assertEqual([shell.cwd for shell in cfg.shells], ["~"] * 4)
+        self.assertEqual([i["cmd"] for i in session._config_items(cfg)[6:]], [""] * 4)
         session.ensure(cfg, lambda m: None)
         rc, out = tmuxio.run("list-windows", "-t", "=" + cfg.session, "-F", "#{window_index}:#{window_name}")
-        self.assertEqual(out.splitlines(), ["0:room"] + [f"{i}:agent-{i}" for i in range(1, 10)])
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out.splitlines(), ["0:room", "1:damon", "2:turing", "3:feynman", "4:ada", "5:medusa"]
+                         + [f"{i}:shell-{i}" for i in range(6, 10)])
 
     def test_window_zero_with_base_index_one(self):
         self.build(base_index=1)

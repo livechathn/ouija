@@ -1,51 +1,106 @@
-"""Eight original pixel robots. Two bitmap rows make one terminal row."""
+"""Original pixel portraits for the room. Two bitmap rows make one terminal row."""
 
-# A = accent, S = shadow, H = highlight, V = visor, E = eye; dots are transparent.
-ART = (
-    (
-        "....H...", "....A...", "..HAAA..", ".HAAAAA.", "AHVVVVAS",
-        "ASVEVEAS", ".AVVVVA.", "..SSSS..", ".AAHAAA.", "SAASAAAS",
-    ),
-    (
-        ".H....H.", ".A....A.", ".HAHAAA.", "HAAAAAAS", "AVVVVVVS",
-        "AVEVVEVS", "AVVVVVVS", ".SAAAA.S", "..SHAS..", ".SSAAAS.",
-    ),
-    (
-        "..H..H..", "..A..A..", ".HAAAAA.", "HAHHAAAS", "AVVVVVAS",
-        "AVEVVEAS", ".AVVVAA.", "..SAA.S.", ".HAAAAA.", "SAS..SAS",
-    ),
-    (
-        "...HH...", "..HAAH..", ".HAAAAS.", "HAAAAAAS", "AVVVVVVS",
-        "AVEVVEVS", ".AVVVVS.", "..SAAS..", "...AA...", ".SSHHSS.",
-    ),
-    (
-        ".....H..", "....AA..", ".HAAAAS.", "HAAAAAAS", "AVVVVVVS",
-        "AVEEVVVS", "AVVVVVVS", ".SAAAAA.", ".HHAAAS.", ".SA..AS.",
-    ),
-    (
-        "..H.....", ".HAHHH..", ".HAAAAS.", "AHAAAAAS", "AAVVVVSS",
-        ".AVEVES.", "..VVVS..", ".SSAAAS.", "SAHAAASS", "SAS..SAS",
-    ),
-    (
-        "...HH...", "...SS...", ".HHAAAA.", "HAAVVAAS", "AAVEEVAS",
-        "ASAVVAAS", ".ASAAAS.", ".SSAAAS.", "SAAHHAAS", "..S..S..",
-    ),
-    (
-        ".H....H.", ".AH..HA.", ".HAAAAS.", "HAAAAAAS", "AVVVVVVS",
-        "AVEVVEVS", "AVVVVVVS", ".AAVVAA.", "..AHHA..", ".SS..SS.",
-    ),
-)
+from dataclasses import dataclass
+from typing import Tuple
 
-# Indexed colors retain the same accent as the sender's chat bubble.
-COLORS = (
-    (45, 24, 159), (213, 90, 225), (220, 94, 229), (120, 28, 194),
-    (209, 124, 223), (111, 61, 189), (159, 31, 195), (183, 91, 225),
-)
-FACES = ("[•‿•]", "╡◉─◉╞", "⟦▪⌄▪⟧", "‹◆─◆›", "{◌□◌}", "[×⌁×]", "╡⌐■⌐╞", "⟦○▽○⟧")
-PORTRAIT_WIDTH = len(ART[0][0])
-PORTRAIT_ROWS = len(ART[0]) // 2
+
+@dataclass(frozen=True)
+class Portrait:
+    face: str
+    palette: Tuple[int, ...]
+    bitmap: Tuple[str, ...]
+
+    @property
+    def accent(self):
+        return self.palette[0]
+
+
+# A = accent, S = shade, H = highlight, K = hair, D = deep shadow, P = skin,
+# L = lit skin, E = eye, G = metal or gems. Dots leave the terminal background clear.
+SPIRITS = {
+    "damon": Portrait("‹☾›", (111, 24, 153, 94, 58, 180, 223, 81, 221), (
+        "....KKKK..",
+        "..KKGGKKK.",
+        ".KKKLLLLK.",
+        ".KKLPPPPK.",
+        ".KPEPPEPK.",
+        ".KPLLPPLK.",
+        "..KPGPKK..",
+        "...KKKK...",
+        "..SAHAAS..",
+        ".SAHHAASS.",
+    )),
+    "turing": Portrait("‹⌗›", (146, 60, 189, 250, 238, 180, 223, 117, 255), (
+        "...GKKK...",
+        "..GGKKKK..",
+        ".KGKLLLK..",
+        ".KLPPPPK..",
+        ".DKEDKED..",
+        ".PLPPPPL..",
+        "..PPGPL...",
+        "...KKK....",
+        "..ASGSAA..",
+        ".SAAHHAAS.",
+    )),
+    "feynman": Portrait("‹☼›", (215, 130, 229, 94, 52, 180, 223, 231, 220), (
+        "..G.......",
+        ".GG.KKK...",
+        "..GKKKKKK.",
+        "....KLLLK.",
+        "...KPPPPK.",
+        "...PDPDEP.",
+        "...PPPPL..",
+        "....LGL...",
+        ".K.SHGHA..",
+        ".G.SASHAH.",
+    )),
+    "ada": Portrait("‹◇›", (213, 90, 225, 95, 53, 181, 224, 231, 221), (
+        "...KGK....",
+        "..KKHKK...",
+        "..KLLLKK..",
+        ".KKPPPKKK.",
+        ".KLDPDLPK.",
+        ".KKLPLKKK.",
+        "..GPPP.G..",
+        "...HGH....",
+        "..HAAAH...",
+        ".SASASAS..",
+    )),
+    "medusa": Portrait("‹∿›", (84, 29, 157, 35, 22, 114, 193, 226, 222), (
+        "H..K..H..H",
+        "KKKA.GKKKA",
+        ".KHKKKAKK.",
+        "K.KLLLKK.K",
+        "K.KPLEKK.K",
+        ".SKELPKS..",
+        "..KPDPK.K.",
+        ".K.LGL.HK.",
+        ".KAAGAKK..",
+        "..ASHSAS..",
+    )),
+}
+
+FALLBACK = Portrait("‹·›", (147, 60, 189, 99, 17, 183, 225, 231, 141), (
+    ".....H....",
+    "....HAH...",
+    "...HAASH..",
+    "..HAADDHS.",
+    "..HAEEDHS.",
+    "..HADDHHS.",
+    ".HAHHAHH..",
+    ".HAASASS..",
+    ".ASHHAAH..",
+    "..H..HA...",
+))
+
+PORTRAIT_WIDTH = len(FALLBACK.bitmap[0])
+PORTRAIT_ROWS = len(FALLBACK.bitmap) // 2
 RESET = "\x1b[0m"
 XTERM_LEVELS = (0, 95, 135, 175, 215, 255)
+
+
+def for_agent(agent_id):
+    return SPIRITS.get(agent_id, FALLBACK)
 
 
 def color_code(index, background=False, truecolor=False):
@@ -75,10 +130,9 @@ def pixel_cell(top, bottom, truecolor):
     return "\x1b[" + ";".join(codes) + "m" + glyph + RESET
 
 
-def draw(index, truecolor):
-    accent, shadow, highlight = COLORS[index]
-    palette = dict(A=accent, S=shadow, H=highlight, V=17, E=231)
-    art = ART[index]
+def draw(portrait, truecolor):
+    palette = dict(zip("ASHKDPLEG", portrait.palette))
+    art = portrait.bitmap
     return tuple(
         "".join(pixel_cell(palette.get(top, "."), palette.get(bottom, "."), truecolor)
                 for top, bottom in zip(upper, lower))
